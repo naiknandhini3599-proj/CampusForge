@@ -244,6 +244,10 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
       setErrorMsg('Please enter your course or department.');
       return;
     }
+    if (!studentIdNumber.trim()) {
+      setErrorMsg('Please enter your Student ID / enrollment number.');
+      return;
+    }
     if (!academicYear.trim()) {
       setErrorMsg('Please select your academic year.');
       return;
@@ -314,8 +318,8 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
     const chosenCollege = verifiedColleges.find((c) => c.id === selectedCollegeId);
     const resolvedCollegeName = chosenCollege?.name || collegeName.trim();
 
-    if (!fullName.trim() || !resolvedCollegeName || !department.trim()) {
-      setErrorMsg('Please enter your Full Name, College Name, and Course / Department to continue.');
+    if (!fullName.trim() || !resolvedCollegeName || !department.trim() || !studentIdNumber.trim()) {
+      setErrorMsg('Please enter your Full Name, College Name, Department, and Student ID / Enrollment Number to continue.');
       return;
     }
     submitLockRef.current = true;
@@ -476,7 +480,7 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
                 Incomplete Firebase Environment Configuration
               </p>
               <p className="text-[#F8F3FF]/90 leading-relaxed">
-                Partial <code className="text-[#FFB477]">VITE_FIREBASE_*</code> variables were detected without a valid API Key and App ID. Complete <code className="text-[#FFB477]">VITE_FIREBASE_API_KEY</code> and <code className="text-[#FFB477]">VITE_FIREBASE_APP_ID</code> for project <code className="text-[#FFB477]">campusforge-5a092</code>.
+                Partial <code className="text-[#FFB477]">VITE_FIREBASE_*</code> variables were detected without a valid API Key and App ID. Complete <code className="text-[#FFB477]">VITE_FIREBASE_API_KEY</code> and <code className="text-[#FFB477]">VITE_FIREBASE_APP_ID</code> for project <code className="text-[#FFB477]">{FIREBASE_PROJECT_ID || 'your Firebase project'}</code>.
               </p>
             </div>
           )}
@@ -768,9 +772,10 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#F8F3FF] mb-1.5">Student ID (optional)</label>
+                  <label className="block text-xs font-semibold text-[#F8F3FF] mb-1.5">Student ID / Enrollment Number</label>
                   <input
                     type="text"
+                    required
                     value={studentIdNumber}
                     onChange={(e) => setStudentIdNumber(e.target.value)}
                     placeholder="e.g., CS2026-042"

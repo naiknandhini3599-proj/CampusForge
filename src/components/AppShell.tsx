@@ -40,7 +40,17 @@ export function AppShell({ currentRoute, navigate, children }: AppShellProps) {
     Boolean(firebaseUser?.providerData.some((p) => p.providerId === 'password'));
 
   const availableSwitchRoles: UserRole[] = isDemoMode
-    ? ['student', 'faculty', 'college_organizer', 'club_coordinator', 'college_admin', 'platform_admin']
+    ? [
+        'student',
+        'club_member',
+        'volunteer',
+        'volunteer_leader',
+        'club_coordinator',
+        'faculty',
+        'college_organizer',
+        'college_admin',
+        'platform_admin',
+      ]
     : authorizedRoles;
 
   const showRoleSwitcher = isDemoMode || availableSwitchRoles.length > 1;
@@ -198,10 +208,14 @@ export function AppShell({ currentRoute, navigate, children }: AppShellProps) {
                 className="h-8 px-2.5 rounded-lg border border-[#FFB477]/40 bg-[#21152F] text-xs font-semibold text-[#F8F3FF]"
               >
                 <option value="student">Persona: Student</option>
-                <option value="college_organizer">Persona: Event Organizer</option>
+                <option value="club_member">Persona: Club Member</option>
+                <option value="volunteer">Persona: Volunteer</option>
+                <option value="volunteer_leader">Persona: Volunteer Leader</option>
                 <option value="club_coordinator">Persona: Club Coordinator</option>
+                <option value="faculty">Persona: Faculty Advisor</option>
+                <option value="college_organizer">Persona: Event Organizer</option>
                 <option value="college_admin">Persona: College Admin</option>
-                <option value="platform_admin">Persona: Platform Admin</option>
+                <option value="platform_admin">Persona: Platform Super Admin</option>
               </select>
               <button
                 type="button"

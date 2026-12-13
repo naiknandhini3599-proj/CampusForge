@@ -6,10 +6,14 @@ import {
   announcements,
   bookmarks,
   certificates,
+  clubActivities,
+  clubActivityAttendance,
+  clubMembers,
   clubs,
   collaborationRequests,
   collegeMemberships,
   colleges,
+  eventAttendance,
   eventProposals,
   eventRegistrations,
   events,
@@ -27,7 +31,9 @@ import {
   teams,
   uploadedFiles,
   userSettings,
+  volunteerApplications,
   volunteerAssignments,
+  volunteerAttendance,
 } from '../db/schema.ts';
 import { ensureSystemTaxonomy } from '../db/seed.ts';
 import { GeminiConfigError, generateProjectBlueprint } from '../lib/gemini.ts';
@@ -96,6 +102,8 @@ workspaceRouter.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
         role: roleCtx.activeRole,
         authorizedRoles: roleCtx.authorizedRoles,
         assignedClubIds: roleCtx.assignedClubIds,
+        advisedClubIds: roleCtx.advisedClubIds,
+        assignedTeamIds: roleCtx.assignedTeamIds,
         organizerPermissions: roleCtx.organizerPermissions,
       },
       settings,
@@ -142,12 +150,93 @@ workspaceRouter.post('/api/auth/switch-role', requireAuth, async (req: AuthReque
         role: requested,
         authorizedRoles: roleCtx.authorizedRoles,
         assignedClubIds: roleCtx.assignedClubIds,
+        advisedClubIds: roleCtx.advisedClubIds,
+        assignedTeamIds: roleCtx.assignedTeamIds,
         organizerPermissions: roleCtx.organizerPermissions,
       },
     });
   } catch (err) {
     console.error('POST /api/auth/switch-role failed:', err);
     res.status(500).json({ error: 'Failed to switch active workspace role' });
+  }
+});
+
+workspaceRouter.get('/api/student/activities', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.profile!.id;
+    const [regs, att, myClubMems, allClubs, allEvents, clubActs, clubActAtt, volApps, volAssigns, volAtt, certs] =
+      await Promise.all([
+        db.select().from(eventRegistrations).where(eq(eventRegistrations.userId, userId)).orderBy(desc(eventRegistrations.createdAt)),
+        db.select().from(eventAttendance).where(eq(eventAttendance.userId, userId)),
+        db.select().from(clubMembers).where(eq(clubMembers.userId, userId)),
+        db.select().from(clubs),
+        db.select().from(events),
+        db.select().from(clubActivities).orderBy(desc(clubActivities.activityDate)),
+        db.select().from(clubActivityAttendance).where(eq(clubActivityAttendance.userId, userId)),
+        db.select().from(volunteerApplications).where(eq(volunteerApplications.userId, userId)).orderBy(desc(volunteerApplications.createdAt)),
+        db.select().from(volunteerAssignments).where(eq(volunteerAssignments.userId, userId)).orderBy(desc(volunteerAssignments.createdAt)),
+        db.select().from(volunteerAttendance).where(eq(volunteerAttendance.userId, userId)),
+        db.select().from(certificates).where(eq(certificates.recipientUserId, userId)).orderBy(desc(certificates.createdAt)),
+      ]);
+
+    const clubMap = new Map(allClubs.map((c) => [c.id, c]));
+    const eventMap = new Map(allEvents.map((e) => [e.id, e]));
+    const evAttMap = new Map(att.map((a) => [a.eventId, a]));
+    const clubAttMap = new Map(clubActAtt.map((a) => [a.activityId, a]));
+    const volAttMap = new Map(volAtt.map((a) => [a.assignmentId, a]));
+    const activeClubIds = new Set(myClubMems.filter((m) => m.status === 'active').map((m) => m.clubId));
+
+    res.json({
+      summary: {
+        eventsRegistered: regs.filter((r) => r.status !== 'cancelled').length,
+        eventsAttended: att.filter((a) => a.status === 'present').length,
+        activeClubsCount: activeClubIds.size,
+        clubSessionsAttended: clubActAtt.filter((a) => a.status === 'present').length,
+        volunteerHours: volAtt.reduce((sum, a) => sum + (a.hoursLogged || 0), 0),
+        certificatesEarned: certs.filter((c) => c.status === 'valid').length,
+      },
+      eventParticipation: regs.map((r) => {
+        const ev = eventMap.get(r.eventId);
+        const evAtt = evAttMap.get(r.eventId);
+        return {
+          id: r.id,
+          eventId: r.eventId,
+          eventTitle: ev?.title || 'Campus Event',
+          eventDate: ev?.eventDate || '',
+          category: ev?.category || '',
+          registrationStatus: r.status,
+          ticketCode: r.ticketCode,
+          attendanceStatus: evAtt?.status || 'unmarked',
+          checkedInAt: evAtt?.checkedInAt || null,
+        };
+      }),
+      clubParticipation: myClubMems.map((m) => {
+        const club = clubMap.get(m.clubId);
+        const acts = clubActs.filter((a) => a.clubId === m.clubId).map((a) => ({
+          ...a,
+          attendanceStatus: clubAttMap.get(a.id)?.status || 'unmarked',
+        }));
+        return {
+          ...m,
+          clubName: club?.name || 'Campus Club',
+          clubCategory: club?.category || '',
+          activities: acts,
+        };
+      }),
+      volunteerParticipation: {
+        applications: volApps,
+        assignments: volAssigns.map((va) => ({
+          ...va,
+          eventTitle: va.eventId ? eventMap.get(va.eventId)?.title || 'Event' : 'Campus Operations',
+          attendanceStatus: volAttMap.get(va.id)?.status || 'unmarked',
+          hoursLogged: volAttMap.get(va.id)?.hoursLogged || 0,
+        })),
+      },
+      certificates: certs,
+    });
+  } catch (err) {
+    console.error('GET /api/student/activities failed:', err);
+    res.status(500).json({ error: 'Failed to load student activities' });
   }
 });
 
@@ -340,6 +429,8 @@ workspaceRouter.put('/api/me/profile', requireAuth, async (req: AuthRequest, res
         role: roleCtx.activeRole,
         authorizedRoles: roleCtx.authorizedRoles,
         assignedClubIds: roleCtx.assignedClubIds,
+        advisedClubIds: roleCtx.advisedClubIds,
+        assignedTeamIds: roleCtx.assignedTeamIds,
         organizerPermissions: roleCtx.organizerPermissions,
       },
     });

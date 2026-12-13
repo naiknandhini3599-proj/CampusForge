@@ -30,6 +30,8 @@ export type ClubSection =
   | 'requests'
   | 'create'
   | 'events'
+  | 'activities'
+  | 'attendance'
   | 'announcements'
   | 'volunteers'
   | 'records'
@@ -86,11 +88,36 @@ export function ClubCoordinatorDashboard({
 
   // Volunteers for club events
   const [volApps, setVolApps] = useState<
-    { id: number; eventId?: number | null; studentName: string; eventTitle: string; motivation: string; availability: string; status: string }[]
+    { id: number; eventId?: number | null; studentName: string; eventTitle: string; motivation: string; preferredTeam?: string; availability: string; status: string }[]
   >([]);
   const [volAssignments, setVolAssignments] = useState<
-    { id: number; eventId: number | null; studentName: string; eventTitle: string; assignedRole: string; attendance: { hoursLogged: number; status: string } | null }[]
+    { id: number; userId?: number; eventId: number | null; studentName: string; eventTitle: string; assignedRole: string; attendance: { hoursLogged: number; status: string } | null }[]
   >([]);
+  const [volTeams, setVolTeams] = useState<
+    { id: number; name: string; locationArea: string; clubId?: number | null; members: { userId: number; fullName: string; roleInTeam: string }[]; leaders: { userId: number; fullName: string; title: string }[] }[]
+  >([]);
+  const [newTeamForm, setNewTeamForm] = useState({ name: '', description: '', locationArea: '', maxMembers: 20 });
+  const [selectedTeamForApp, setSelectedTeamForApp] = useState<Record<number, number>>({});
+  const [leaderAssignForm, setLeaderAssignForm] = useState({ teamId: 0, userId: 0, title: 'Volunteer Team Leader' });
+
+  // Club activities & attendance
+  const [clubActivitiesList, setClubActivitiesList] = useState<
+    { id: number; title: string; description: string; activityType: string; activityDate: string; startTime: string; endTime: string; venue: string; status: string; presentCount?: number; totalMarked?: number }[]
+  >([]);
+  const [selectedActivityId, setSelectedActivityId] = useState<number>(0);
+  const [activityRoster, setActivityRoster] = useState<
+    { userId: number; memberRole: string; fullName: string; email: string; department: string; attendanceStatus: string; notes: string }[]
+  >([]);
+  const [activityForm, setActivityForm] = useState({
+    title: '',
+    description: '',
+    activityType: 'Meeting',
+    activityDate: new Date().toISOString().slice(0, 10),
+    startTime: '04:00 PM',
+    endTime: '05:30 PM',
+    venue: '',
+    status: 'Scheduled',
+  });
 
   // Participation records for a selected club event
   const [selectedEventId, setSelectedEventId] = useState<number>(0);
@@ -188,10 +215,11 @@ export function ClubCoordinatorDashboard({
         return;
       }
 
-      const [ovRes, volRes, catRes] = await Promise.all([
+      const [ovRes, volRes, catRes, teamRes] = await Promise.all([
         authFetch('/api/club/overview'),
         authFetch('/api/organizer/volunteers'),
         fetch('/api/categories'),
+        authFetch('/api/volunteer-teams'),
       ]);
 
       if (ovRes.ok) {
@@ -210,6 +238,11 @@ export function ClubCoordinatorDashboard({
         const vd = await volRes.json();
         setVolApps(vd.applications || []);
         setVolAssignments(vd.assignments || []);
+      }
+
+      if (teamRes.ok) {
+        const td = await teamRes.json();
+        setVolTeams(td.teams || []);
       }
 
       if (catRes.ok) {
@@ -270,6 +303,44 @@ export function ClubCoordinatorDashboard({
       loadParticipation(selectedEventId);
     }
   }, [selectedEventId, loadParticipation]);
+
+  const loadClubActivities = useCallback(async (cId: number) => {
+    if (!cId || isDemoMode) {
+      setClubActivitiesList([]);
+      return;
+    }
+    const res = await authFetch(`/api/clubs/${cId}/activities`);
+    if (res.ok) {
+      const d = await res.json();
+      const acts = d.activities || [];
+      setClubActivitiesList(acts);
+      setSelectedActivityId((prev) => (prev && acts.some((a: { id: number }) => a.id === prev) ? prev : acts[0]?.id || 0));
+    }
+  }, [isDemoMode]);
+
+  const loadActivityRoster = useCallback(async (actId: number) => {
+    if (!actId || isDemoMode) {
+      setActivityRoster([]);
+      return;
+    }
+    const res = await authFetch(`/api/clubs/activities/${actId}/attendance`);
+    if (res.ok) {
+      const d = await res.json();
+      setActivityRoster(d.roster || []);
+    }
+  }, [isDemoMode]);
+
+  useEffect(() => {
+    if (activeClub?.id) {
+      loadClubActivities(activeClub.id);
+    }
+  }, [activeClub?.id, loadClubActivities]);
+
+  useEffect(() => {
+    if (selectedActivityId > 0) {
+      loadActivityRoster(selectedActivityId);
+    }
+  }, [selectedActivityId, loadActivityRoster]);
 
   const handleSaveClubProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,6 +511,118 @@ export function ClubCoordinatorDashboard({
     URL.revokeObjectURL(url);
   };
 
+  const handleCreateClubActivity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeClub || isDemoMode) return;
+    const res = await authFetch(`/api/clubs/${activeClub.id}/activities`, {
+      method: 'POST',
+      body: JSON.stringify(activityForm),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to schedule club activity', 'error');
+      return;
+    }
+    toast('Club activity scheduled!', 'success');
+    setActivityForm({
+      title: '',
+      description: '',
+      activityType: 'Meeting',
+      activityDate: new Date().toISOString().slice(0, 10),
+      startTime: '04:00 PM',
+      endTime: '05:30 PM',
+      venue: '',
+      status: 'Scheduled',
+    });
+    await loadClubActivities(activeClub.id);
+  };
+
+  const handleUpdateActivityStatus = async (activityId: number, status: string) => {
+    if (isDemoMode || !activeClub) return;
+    const res = await authFetch(`/api/clubs/activities/${activityId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      toast(`Activity marked ${status}.`, 'success');
+      await loadClubActivities(activeClub.id);
+    }
+  };
+
+  const handleMarkActivityAttendance = async (userId: number, status: 'present' | 'absent' | 'excused') => {
+    if (isDemoMode || !selectedActivityId) return;
+    const res = await authFetch(`/api/clubs/activities/${selectedActivityId}/attendance`, {
+      method: 'POST',
+      body: JSON.stringify({ userId, status }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Could not update attendance', 'error');
+      return;
+    }
+    toast(`Member marked ${status}.`, 'success');
+    await loadActivityRoster(selectedActivityId);
+    if (activeClub) await loadClubActivities(activeClub.id);
+  };
+
+  const handleVolunteerAppReview = async (appId: number, status: 'under_review' | 'shortlisted' | 'selected' | 'rejected') => {
+    if (isDemoMode) return;
+    const res = await authFetch(`/api/volunteers/applications/${appId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status,
+        teamId: selectedTeamForApp[appId] || undefined,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to update volunteer application', 'error');
+      return;
+    }
+    toast(`Application marked ${status.replace('_', ' ')}.`, 'success');
+    await loadData();
+  };
+
+  const handleCreateClubTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeClub || isDemoMode) return;
+    const res = await authFetch('/api/volunteer-teams', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...newTeamForm,
+        clubId: activeClub.id,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to create volunteer team', 'error');
+      return;
+    }
+    toast('Volunteer team created!', 'success');
+    setNewTeamForm({ name: '', description: '', locationArea: '', maxMembers: 20 });
+    await loadData();
+  };
+
+  const handleAssignClubLeader = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDemoMode || !leaderAssignForm.teamId || !leaderAssignForm.userId) return;
+    const res = await authFetch(`/api/volunteer-teams/${leaderAssignForm.teamId}/leaders`, {
+      method: 'POST',
+      body: JSON.stringify({
+        userId: leaderAssignForm.userId,
+        title: leaderAssignForm.title,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to assign volunteer leader', 'error');
+      return;
+    }
+    toast('Volunteer Leader promoted!', 'success');
+    setLeaderAssignForm({ teamId: 0, userId: 0, title: 'Volunteer Team Leader' });
+    await loadData();
+  };
+
   const activeMembers = (activeClub?.membersList || []).filter((m) => m.status === 'active');
   const pendingRequests = (activeClub?.membersList || []).filter((m) => m.status === 'pending');
 
@@ -491,6 +674,8 @@ export function ClubCoordinatorDashboard({
             ['/club/requests', `Requests (${pendingRequests.length})`, 'requests'],
             ['/club/events/create', 'Create Event', 'create'],
             ['/club/events', `Events (${scopedClubEvents.length})`, 'events'],
+            ['/club/activities', `Activities (${clubActivitiesList.length})`, 'activities'],
+            ['/club/attendance', 'Attendance', 'attendance'],
             ['/club/announcements', 'Announcements', 'announcements'],
             ['/club/volunteers', 'Volunteers', 'volunteers'],
             ['/club/records', 'Records', 'records'],
@@ -1100,6 +1285,182 @@ export function ClubCoordinatorDashboard({
             )}
           </div>
         </div>
+      ) : section === 'activities' ? (
+        <div className="grid lg:grid-cols-3 gap-6">
+          <form onSubmit={handleCreateClubActivity} className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[#FF7867]" /> Schedule Club Activity
+            </h2>
+            <input
+              required
+              type="text"
+              placeholder="Activity / Session Title *"
+              value={activityForm.title}
+              onChange={(e) => setActivityForm((p) => ({ ...p, title: e.target.value }))}
+              className={`w-full ${INPUT_CLS}`}
+            />
+            <select
+              value={activityForm.activityType}
+              onChange={(e) => setActivityForm((p) => ({ ...p, activityType: e.target.value }))}
+              className={`w-full ${INPUT_CLS}`}
+            >
+              <option value="Meeting">Meeting</option>
+              <option value="Workshop">Workshop</option>
+              <option value="Practice">Practice</option>
+              <option value="Project Session">Project Session</option>
+              <option value="Drive">Drive</option>
+            </select>
+            <input
+              required
+              type="date"
+              value={activityForm.activityDate}
+              onChange={(e) => setActivityForm((p) => ({ ...p, activityDate: e.target.value }))}
+              className={`w-full ${INPUT_CLS}`}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                placeholder="Start Time"
+                value={activityForm.startTime}
+                onChange={(e) => setActivityForm((p) => ({ ...p, startTime: e.target.value }))}
+                className={INPUT_CLS}
+              />
+              <input
+                type="text"
+                placeholder="End Time"
+                value={activityForm.endTime}
+                onChange={(e) => setActivityForm((p) => ({ ...p, endTime: e.target.value }))}
+                className={INPUT_CLS}
+              />
+            </div>
+            <input
+              type="text"
+              placeholder="Venue / Room / Link"
+              value={activityForm.venue}
+              onChange={(e) => setActivityForm((p) => ({ ...p, venue: e.target.value }))}
+              className={`w-full ${INPUT_CLS}`}
+            />
+            <textarea
+              rows={2}
+              placeholder="Session agenda or notes..."
+              value={activityForm.description}
+              onChange={(e) => setActivityForm((p) => ({ ...p, description: e.target.value }))}
+              className={TEXTAREA_CLS}
+            />
+            <button type="submit" className="w-full h-10 rounded-xl bg-gradient-to-r from-[#FF7867] to-[#FFB477] text-[#21152F] text-xs font-semibold">
+              Publish Activity
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#F8F3FF]">Club Activities & Sessions ({clubActivitiesList.length})</h2>
+            {clubActivitiesList.length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No activities scheduled yet for {activeClub?.name || 'this club'}.</p>
+            ) : (
+              <div className="space-y-3">
+                {clubActivitiesList.map((act) => (
+                  <div key={act.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-4 text-xs flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[#FFB477] font-semibold">{act.activityType} · {act.activityDate}</span>
+                      <p className="text-sm font-bold text-[#F8F3FF] mt-0.5">{act.title}</p>
+                      <p className="text-[#CBBCE3]">
+                        {act.startTime}{act.endTime ? ` – ${act.endTime}` : ''} · {act.venue || 'Campus'} · {act.presentCount || 0} present
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={act.status}
+                        onChange={(e) => handleUpdateActivityStatus(act.id, e.target.value)}
+                        className="h-8 px-2 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-xs text-[#F8F3FF]"
+                      >
+                        <option value="Scheduled">Scheduled</option>
+                        <option value="Ongoing">Ongoing</option>
+                        <option value="Completed">Completed</option>
+                        <option value="Cancelled">Cancelled</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedActivityId(act.id);
+                          navigate('/club/attendance');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#B69CFF] to-[#FFB477] text-[#21152F] font-semibold"
+                      >
+                        Take Attendance
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : section === 'attendance' ? (
+        <div className="rounded-2xl aurora-glass p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+                <ClipboardCheck className="w-4 h-4 text-[#B69CFF]" /> Club Activity Attendance Verification
+              </h2>
+              <p className="text-xs text-[#CBBCE3]">
+                Mark member attendance for scheduled sessions. Coordinators cannot verify their own attendance.
+              </p>
+            </div>
+            <select
+              value={selectedActivityId}
+              onChange={(e) => setSelectedActivityId(Number(e.target.value))}
+              className="h-9 px-3 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/80 text-xs text-[#F8F3FF]"
+            >
+              <option value={0}>Select club activity...</option>
+              {clubActivitiesList.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.title} ({a.activityDate})
+                </option>
+              ))}
+            </select>
+          </div>
+          {activityRoster.length === 0 ? (
+            <p className="text-xs text-[#CBBCE3]">
+              {selectedActivityId ? 'No active club members found for this club.' : 'Create or select a club activity above to mark member attendance.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-[#B69CFF]/15 text-xs">
+              {activityRoster.map((r) => {
+                const isSelf = r.userId === profile?.id;
+                return (
+                  <div key={r.userId} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-[#F8F3FF]">
+                        {r.fullName} <span className="font-normal text-[#CBBCE3]">({r.email})</span>
+                      </p>
+                      <p className="text-[#CBBCE3] capitalize">
+                        Role: {r.memberRole} · Current: <strong className="text-[#B69CFF]">{r.attendanceStatus}</strong>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(['present', 'absent', 'excused'] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          disabled={isSelf}
+                          title={isSelf ? 'Coordinators cannot self-verify club attendance' : `Mark ${st}`}
+                          onClick={() => handleMarkActivityAttendance(r.userId, st)}
+                          className={`px-3 py-1 rounded-lg font-semibold capitalize border disabled:opacity-40 ${
+                            r.attendanceStatus === st
+                              ? 'bg-[#B69CFF]/25 border-[#B69CFF]/50 text-[#F8F3FF]'
+                              : 'border-[#B69CFF]/20 text-[#CBBCE3] hover:text-[#F8F3FF]'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : section === 'volunteers' ? (
         <div className="space-y-5">
           <div className="rounded-2xl aurora-glass p-5 space-y-3">
@@ -1107,59 +1468,142 @@ export function ClubCoordinatorDashboard({
               <HandHeart className="w-4 h-4 text-[#FF7867]" /> Club Volunteer Applications ({volApps.length})
             </h2>
             {volApps.length === 0 ? (
-              <p className="text-xs text-[#CBBCE3]">No pending volunteer applications for your club events.</p>
+              <p className="text-xs text-[#CBBCE3]">No volunteer applications for your club events.</p>
             ) : (
-              volApps.map((app) => (
-                <div key={app.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3.5 flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <p className="font-bold text-[#F8F3FF]">{app.studentName}</p>
-                    <p className="text-[#CBBCE3]">{app.eventTitle} · {app.availability || 'Flexible'}</p>
-                  </div>
-                  {app.status === 'pending' ? (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (isDemoMode) return;
-                          await authFetch(`/api/volunteers/applications/${app.id}`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ status: 'approved' }),
-                          });
-                          toast('Volunteer approved.', 'success');
-                          await loadData();
-                        }}
-                        className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (isDemoMode) return;
-                          await authFetch(`/api/volunteers/applications/${app.id}`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ status: 'rejected' }),
-                          });
-                          toast('Volunteer declined.', 'info');
-                          await loadData();
-                        }}
-                        className="px-3 py-1 rounded-lg bg-[#FF7867]/20 border border-[#FF7867]/35 text-[#FF7867] font-semibold"
-                      >
-                        Reject
-                      </button>
+              volApps.map((app) => {
+                const reviewable = ['applied', 'pending', 'under_review', 'shortlisted'].includes(app.status);
+                return (
+                  <div key={app.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <p className="font-bold text-[#F8F3FF]">{app.studentName}</p>
+                      <p className="text-[#CBBCE3]">
+                        {app.eventTitle} · {app.availability || 'Flexible'}
+                        {app.preferredTeam ? ` · Pref: ${app.preferredTeam}` : ''}
+                      </p>
+                      {app.motivation && <p className="text-[#CBBCE3] mt-0.5">"{app.motivation}"</p>}
                     </div>
-                  ) : (
-                    <span className="capitalize font-semibold text-[#B69CFF]">{app.status}</span>
-                  )}
-                </div>
-              ))
+                    {reviewable ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {volTeams.length > 0 && (
+                          <select
+                            value={selectedTeamForApp[app.id] || 0}
+                            onChange={(e) => setSelectedTeamForApp((p) => ({ ...p, [app.id]: Number(e.target.value) }))}
+                            className="h-8 px-2 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-xs text-[#F8F3FF]"
+                          >
+                            <option value={0}>Optional team...</option>
+                            {volTeams.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleVolunteerAppReview(app.id, 'under_review')}
+                          className="px-2.5 py-1 rounded-lg border border-[#B69CFF]/30 text-[#B69CFF] font-semibold"
+                        >
+                          Under Review
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleVolunteerAppReview(app.id, 'shortlisted')}
+                          className="px-2.5 py-1 rounded-lg bg-[#FFB477]/20 border border-[#FFB477]/35 text-[#FFB477] font-semibold"
+                        >
+                          Shortlist
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleVolunteerAppReview(app.id, 'selected')}
+                          className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
+                        >
+                          Select
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleVolunteerAppReview(app.id, 'rejected')}
+                          className="px-2.5 py-1 rounded-lg bg-[#FF7867]/20 border border-[#FF7867]/35 text-[#FF7867] font-semibold"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="capitalize font-semibold text-[#B69CFF]">{app.status.replace('_', ' ')}</span>
+                    )}
+                  </div>
+                );
+              })
             )}
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-5">
+            <form onSubmit={handleCreateClubTeam} className="rounded-2xl aurora-glass p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[#F8F3FF]">Create Club Volunteer Team</h3>
+              <input
+                required
+                type="text"
+                placeholder="Team Name (e.g., Robotics Expo Logistics)"
+                value={newTeamForm.name}
+                onChange={(e) => setNewTeamForm((p) => ({ ...p, name: e.target.value }))}
+                className={`w-full text-xs ${INPUT_CLS}`}
+              />
+              <input
+                type="text"
+                placeholder="Location / Zone"
+                value={newTeamForm.locationArea}
+                onChange={(e) => setNewTeamForm((p) => ({ ...p, locationArea: e.target.value }))}
+                className={`w-full text-xs ${INPUT_CLS}`}
+              />
+              <button type="submit" className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF7867] to-[#FFB477] text-[#21152F] text-xs font-semibold">
+                Create Volunteer Team
+              </button>
+            </form>
+
+            <form onSubmit={handleAssignClubLeader} className="rounded-2xl aurora-glass p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[#F8F3FF]">Promote Volunteer Team Leader</h3>
+              <select
+                required
+                value={leaderAssignForm.teamId || ''}
+                onChange={(e) => setLeaderAssignForm((p) => ({ ...p, teamId: Number(e.target.value) }))}
+                className={`w-full text-xs ${INPUT_CLS}`}
+              >
+                <option value="">Select volunteer team...</option>
+                {volTeams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                required
+                value={leaderAssignForm.userId || ''}
+                onChange={(e) => setLeaderAssignForm((p) => ({ ...p, userId: Number(e.target.value) }))}
+                className={`w-full text-xs ${INPUT_CLS}`}
+              >
+                <option value="">Select active club member or volunteer...</option>
+                {activeMembers.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.userName} ({m.userEmail})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="Leader Title"
+                value={leaderAssignForm.title}
+                onChange={(e) => setLeaderAssignForm((p) => ({ ...p, title: e.target.value }))}
+                className={`w-full text-xs ${INPUT_CLS}`}
+              />
+              <button type="submit" className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#B69CFF] to-[#FFB477] text-[#21152F] text-xs font-semibold">
+                Assign Volunteer Leader
+              </button>
+            </form>
           </div>
 
           <div className="rounded-2xl aurora-glass p-5 space-y-3">
             <h3 className="text-sm font-bold text-[#F8F3FF]">Assigned Club Volunteers ({volAssignments.length})</h3>
             {volAssignments.length === 0 ? (
-              <p className="text-xs text-[#CBBCE3]">Approved volunteers for club events appear here.</p>
+              <p className="text-xs text-[#CBBCE3]">Selected volunteers for club events appear here.</p>
             ) : (
               volAssignments.map((a) => (
                 <div key={a.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3 text-xs flex justify-between">

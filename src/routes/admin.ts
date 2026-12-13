@@ -350,13 +350,24 @@ adminRouter.patch('/api/admin/colleges/:id/verify', requireAuth, requireAdmin, a
   }
 });
 
+const ALL_ECOSYSTEM_ROLES: UserRole[] = [
+  'student',
+  'club_member',
+  'volunteer',
+  'volunteer_leader',
+  'club_coordinator',
+  'faculty',
+  'college_organizer',
+  'college_admin',
+  'platform_admin',
+];
+
 adminRouter.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const targetId = Number(req.params['id']);
     const { role, collegeId } = req.body ?? {};
-    const validRoles: UserRole[] = ['student', 'college_organizer', 'club_coordinator', 'college_admin', 'platform_admin'];
-    if (!validRoles.includes(role)) {
-      res.status(400).json({ error: `Role must be one of: ${validRoles.join(', ')}` });
+    if (!ALL_ECOSYSTEM_ROLES.includes(role)) {
+      res.status(400).json({ error: `Role must be one of: ${ALL_ECOSYSTEM_ROLES.join(', ')}` });
       return;
     }
 
@@ -382,7 +393,12 @@ adminRouter.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, async 
       })
       .onConflictDoUpdate({
         target: [userRoles.userId, userRoles.role],
-        set: { status: 'active', grantedBy: req.profile!.id, updatedAt: new Date() },
+        set: {
+          status: 'active',
+          collegeId: nextCollegeId ?? updated?.collegeId ?? null,
+          grantedBy: req.profile!.id,
+          updatedAt: new Date(),
+        },
       });
 
     await logAudit({
@@ -392,6 +408,7 @@ adminRouter.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, async 
       action: 'user.role_updated',
       entityType: 'profile',
       entityId: targetId,
+      collegeId: nextCollegeId ?? updated?.collegeId ?? null,
       details: { role },
     });
 
@@ -406,17 +423,9 @@ adminRouter.put('/api/admin/users/:id/roles', requireAuth, requireAdmin, async (
   try {
     const targetId = Number(req.params['id']);
     const { roles: requestedRoles, primaryRole, activeRole, collegeId } = req.body ?? {};
-    const validRoles: UserRole[] = [
-      'student',
-      'faculty',
-      'college_organizer',
-      'club_coordinator',
-      'college_admin',
-      'platform_admin',
-    ];
 
     const normalizedList: UserRole[] = Array.isArray(requestedRoles)
-      ? Array.from(new Set<UserRole>(['student', ...requestedRoles.filter((r): r is UserRole => validRoles.includes(r))]))
+      ? Array.from(new Set<UserRole>(['student', ...requestedRoles.filter((r): r is UserRole => ALL_ECOSYSTEM_ROLES.includes(r))]))
       : ['student'];
 
     const resolvedPrimaryInput = primaryRole || activeRole;
@@ -434,7 +443,7 @@ adminRouter.put('/api/admin/users/:id/roles', requireAuth, requireAdmin, async (
     const nextCollegeId = collegeId !== undefined ? Number(collegeId) || null : existingUser[0].collegeId;
 
     // Revoke roles omitted from normalizedList, activate roles present
-    for (const r of validRoles) {
+    for (const r of ALL_ECOSYSTEM_ROLES) {
       if (normalizedList.includes(r)) {
         await db
           .insert(userRoles)
@@ -470,6 +479,7 @@ adminRouter.put('/api/admin/users/:id/roles', requireAuth, requireAdmin, async (
       action: 'user.roles_synced',
       entityType: 'profile',
       entityId: targetId,
+      collegeId: nextCollegeId,
       details: { roles: normalizedList, primaryRole: chosenPrimary },
     });
 
@@ -477,6 +487,113 @@ adminRouter.put('/api/admin/users/:id/roles', requireAuth, requireAdmin, async (
   } catch (err) {
     console.error('PUT /api/admin/users/:id/roles failed:', err);
     res.status(500).json({ error: 'Failed to update user roles' });
+  }
+});
+
+adminRouter.post('/api/admin/college-admins/provision', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const { userId, email, collegeId } = req.body ?? {};
+    const targetCollegeId = Number(collegeId);
+    if (!Number.isInteger(targetCollegeId) || targetCollegeId <= 0) {
+      res.status(400).json({ error: 'Valid collegeId is required.' });
+      return;
+    }
+
+    const colRows = await db.select().from(colleges).where(eq(colleges.id, targetCollegeId)).limit(1);
+    const college = colRows[0];
+    if (!college) {
+      res.status(404).json({ error: 'College not found.' });
+      return;
+    }
+
+    let targetProfile: typeof profiles.$inferSelect | undefined;
+    if (Number(userId) > 0) {
+      const rows = await db.select().from(profiles).where(eq(profiles.id, Number(userId))).limit(1);
+      targetProfile = rows[0];
+    } else if (typeof email === 'string' && email.trim()) {
+      const cleanEmail = email.trim().toLowerCase();
+      const allUsers = await db.select().from(profiles);
+      targetProfile = allUsers.find((u) => u.email.toLowerCase() === cleanEmail);
+    }
+
+    if (!targetProfile) {
+      res.status(404).json({ error: 'Target user account not found. Ask the user to sign up once first.' });
+      return;
+    }
+
+    await db
+      .insert(collegeMemberships)
+      .values({
+        collegeId: targetCollegeId,
+        userId: targetProfile.id,
+        membershipRole: 'college_admin',
+        status: 'approved',
+        department: targetProfile.department,
+        verificationNote: 'Provisioned directly by Platform Super Admin',
+        approvedBy: req.profile!.id,
+        approvedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: [collegeMemberships.collegeId, collegeMemberships.userId],
+        set: {
+          membershipRole: 'college_admin',
+          status: 'approved',
+          approvedBy: req.profile!.id,
+          approvedAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
+
+    await db
+      .insert(userRoles)
+      .values({
+        userId: targetProfile.id,
+        role: 'college_admin',
+        collegeId: targetCollegeId,
+        status: 'active',
+        grantedBy: req.profile!.id,
+      })
+      .onConflictDoUpdate({
+        target: [userRoles.userId, userRoles.role],
+        set: { status: 'active', collegeId: targetCollegeId, grantedBy: req.profile!.id, updatedAt: new Date() },
+      });
+
+    const nextRole = targetProfile.role === 'platform_admin' ? 'platform_admin' : 'college_admin';
+    const [updated] = await db
+      .update(profiles)
+      .set({
+        role: nextRole,
+        collegeId: targetCollegeId,
+        collegeName: college.name,
+        updatedAt: new Date(),
+      })
+      .where(eq(profiles.id, targetProfile.id))
+      .returning();
+
+    await createNotification(
+      targetProfile.id,
+      'role_update',
+      'College Admin Provisioned',
+      `You have been provisioned as College Admin for ${college.name}. Use the role switcher to open your institutional console.`,
+      '/college-admin/dashboard',
+      { sendEmail: true },
+    );
+
+    await logAudit({
+      actorId: req.profile!.id,
+      actorEmail: req.profile!.email,
+      actorRole: req.profile!.role,
+      action: 'admin.college_admin_provisioned',
+      entityType: 'profile',
+      entityId: targetProfile.id,
+      collegeId: targetCollegeId,
+      details: { email: targetProfile.email, collegeName: college.name },
+    });
+
+    res.status(201).json({ user: updated, college });
+  } catch (err) {
+    console.error('POST /api/admin/college-admins/provision failed:', err);
+    res.status(500).json({ error: 'Failed to provision College Admin' });
   }
 });
 

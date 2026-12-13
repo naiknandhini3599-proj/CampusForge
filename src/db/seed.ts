@@ -17,10 +17,34 @@ const SYSTEM_ROLES = [
     permissions: ['events:register', 'volunteers:apply', 'projects:manage_own', 'ideas:generate', 'certificates:view_own'],
   },
   {
+    code: 'club_member',
+    name: 'Club Member',
+    description: 'Active approved member of verified campus clubs participating in club activities and notices.',
+    permissions: ['clubs:participate', 'club_activities:attend', 'certificates:view_own'],
+  },
+  {
+    code: 'volunteer',
+    name: 'Volunteer',
+    description: 'Officially selected student volunteer executing assigned event and club shifts and duties.',
+    permissions: ['volunteers:tasks_submit', 'volunteers:shifts_view', 'certificates:view_own'],
+  },
+  {
+    code: 'volunteer_leader',
+    name: 'Volunteer Leader',
+    description: 'Appointed team lead coordinating volunteer members, checklists, schedules, and team attendance.',
+    permissions: ['volunteer_teams:manage_assigned', 'volunteer_attendance:verify_team', 'volunteer_issues:report'],
+  },
+  {
+    code: 'club_coordinator',
+    name: 'Club Coordinator',
+    description: 'Manage approved college clubs, memberships, club activities, volunteer selection, and club events.',
+    permissions: ['clubs:manage_assigned', 'announcements:publish_club', 'events:propose_club', 'volunteers:select_club'],
+  },
+  {
     code: 'faculty',
     name: 'Faculty',
-    description: 'Supervise college student projects, mentor teams, publish academic notices, and review assigned campus events.',
-    permissions: ['faculty:classes', 'projects:supervise_college', 'mentorship:manage', 'announcements:publish_academic'],
+    description: 'Supervise student projects, advise assigned clubs, oversee volunteer selection, and review assigned events.',
+    permissions: ['faculty:classes', 'projects:supervise_college', 'clubs:advise_assigned', 'events:review_assigned'],
   },
   {
     code: 'college_organizer',
@@ -29,21 +53,15 @@ const SYSTEM_ROLES = [
     permissions: ['events:manage_college', 'attendance:verify', 'volunteers:manage_college', 'certificates:issue_college'],
   },
   {
-    code: 'club_coordinator',
-    name: 'Club Coordinator',
-    description: 'Manage approved college clubs, club memberships, announcements, and club volunteer activities.',
-    permissions: ['clubs:manage_assigned', 'announcements:publish_club', 'events:propose_club'],
-  },
-  {
     code: 'college_admin',
     name: 'College Admin',
-    description: 'Manage verified college profile, approve organizers/coordinators, and oversee college events and clubs.',
+    description: 'Manage verified college profile, policies, advisors, coordinators, organizers, and approvals.',
     permissions: ['college:manage_own', 'organizers:approve_college', 'events:approve_college', 'certificates:oversee_college'],
   },
   {
     code: 'platform_admin',
     name: 'Platform Admin',
-    description: 'Review college verifications, manage platform roles, categories, moderation reports, and audit logs.',
+    description: 'Review college verifications, provision College Admins, manage platform roles, moderation, and audit logs.',
     permissions: ['*'],
   },
 ];

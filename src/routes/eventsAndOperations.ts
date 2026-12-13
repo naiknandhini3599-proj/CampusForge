@@ -5,19 +5,27 @@ import { and, desc, eq, ilike, or } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   announcements,
+  attendanceAuditLogs,
   bookmarks,
+  certificates,
+  clubActivities,
+  clubActivityAttendance,
   clubMembers,
   clubs,
   colleges,
+  eventApprovals,
   eventAttendance,
   eventCategories,
   eventFeedback,
   eventRegistrations,
   events,
   profiles,
+  userRoles,
+  volunteerAttendance,
 } from '../db/schema.ts';
 import { ensureSystemTaxonomy } from '../db/seed.ts';
 import {
+  canManageClubActivity,
   canManageCollegeEvents,
   canManageEventAction,
   getUserRoleContext,
@@ -37,6 +45,8 @@ export const eventsAndOperationsRouter = Router();
 const PUBLIC_EVENT_STATUSES = ['Published', 'Registration Open', 'Registration Closed', 'Ongoing', 'Completed'];
 const ALL_EVENT_STATUSES = [
   'Draft',
+  'Submitted',
+  'Under Review',
   'Pending Approval',
   'Approved',
   'Changes Requested',
@@ -102,14 +112,16 @@ eventsAndOperationsRouter.get('/api/events', optionalAuth, async (req: AuthReque
             .from(events)
             .orderBy(sort === 'date_desc' ? desc(events.eventDate) : events.eventDate);
 
-    const [allRegs, allAtt, allFeedback, allColleges] = await Promise.all([
+    const [allRegs, allAtt, allFeedback, allColleges, allProfiles] = await Promise.all([
       db.select().from(eventRegistrations),
       db.select().from(eventAttendance),
       db.select().from(eventFeedback),
       db.select().from(colleges),
+      db.select().from(profiles),
     ]);
 
     const collegeMap = new Map(allColleges.map((c) => [c.id, c]));
+    const profileMap = new Map(allProfiles.map((p) => [p.id, p]));
     const userId = req.profile?.id;
     const roleCtx = req.profile ? await getUserRoleContext(req.profile) : null;
     const userRole = roleCtx?.activeRole || null;
@@ -131,6 +143,13 @@ eventsAndOperationsRouter.get('/api/events', optionalAuth, async (req: AuthReque
           return (
             ev.organizerId === req.profile.id ||
             ev.createdBy === req.profile.id ||
+            Boolean(req.profile.collegeId && ev.collegeId === req.profile.collegeId)
+          );
+        }
+        if (userRole === 'faculty') {
+          return (
+            ev.facultyAdvisorId === req.profile.id ||
+            Boolean(ev.clubId && roleCtx.advisedClubIds.includes(ev.clubId)) ||
             Boolean(req.profile.collegeId && ev.collegeId === req.profile.collegeId)
           );
         }
@@ -158,6 +177,7 @@ eventsAndOperationsRouter.get('/api/events', optionalAuth, async (req: AuthReque
         (myReg && ['registered', 'approved'].includes(myReg.status));
 
       const college = ev.collegeId ? collegeMap.get(ev.collegeId) : undefined;
+      const facultyAdvisor = ev.facultyAdvisorId ? profileMap.get(ev.facultyAdvisorId) : undefined;
 
       return {
         ...ev,
@@ -166,6 +186,7 @@ eventsAndOperationsRouter.get('/api/events', optionalAuth, async (req: AuthReque
         onlineAccessNotes: canAccessOnlineLink ? ev.onlineAccessNotes : '',
         collegeName: college?.name || ev.organizer,
         collegeVerified: Boolean(college?.isVerified),
+        facultyAdvisorName: facultyAdvisor?.fullName || '',
         registeredCount: eventRegs.length,
         attendedCount: allAtt.filter((a) => a.eventId === ev.id && a.status === 'present').length,
         isRegistered: Boolean(myReg && myReg.status !== 'cancelled'),
@@ -182,6 +203,26 @@ eventsAndOperationsRouter.get('/api/events', optionalAuth, async (req: AuthReque
   } catch (err) {
     console.error('GET /api/events failed:', err);
     res.status(500).json({ error: 'Failed to load events' });
+  }
+});
+
+eventsAndOperationsRouter.get('/api/events/:id/approvals', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const eventId = Number(req.params['id']);
+    const [rows, allProfiles] = await Promise.all([
+      db.select().from(eventApprovals).where(eq(eventApprovals.eventId, eventId)).orderBy(desc(eventApprovals.createdAt)),
+      db.select().from(profiles),
+    ]);
+    const pMap = new Map(allProfiles.map((p) => [p.id, p.fullName]));
+    res.json({
+      approvals: rows.map((r) => ({
+        ...r,
+        reviewerName: r.reviewerId ? pMap.get(r.reviewerId) || 'Reviewer' : 'System',
+      })),
+    });
+  } catch (err) {
+    console.error('GET /api/events/:id/approvals failed:', err);
+    res.status(500).json({ error: 'Failed to load approval history' });
   }
 });
 
@@ -240,6 +281,10 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
       }
     }
 
+    const requestedFacultyAdvisorId = Number(b.facultyAdvisorId) > 0 ? Number(b.facultyAdvisorId) : null;
+    const requestedVolunteerCount =
+      b.requiredVolunteerCount !== undefined ? Math.max(0, Math.min(2000, Number(b.requiredVolunteerCount) || 0)) : 0;
+
     const [created] = await db
       .insert(events)
       .values({
@@ -258,6 +303,7 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
         onlineAccessNotes: String(b.onlineAccessNotes || '').trim().slice(0, 500),
         organizer: String(b.organizer || profile.collegeName || profile.fullName).trim().slice(0, 160),
         organizerId: profile.id,
+        facultyAdvisorId: requestedFacultyAdvisorId,
         registrationOpensAt: String(b.registrationOpensAt || '').slice(0, 30),
         registrationDeadline: String(b.registrationDeadline || b.eventDate),
         eligibility: ['all_colleges', 'college_only', 'selected_departments'].includes(b.eligibility)
@@ -271,14 +317,25 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
         maxCapacity: Math.max(1, Math.min(10000, Number(b.maxCapacity) || 150)),
         requiresApproval: Boolean(b.requiresApproval),
         volunteerRecruitmentOpen: Boolean(b.volunteerRecruitmentOpen),
+        requiredVolunteerCount: requestedVolunteerCount,
         certificateEnabled: b.certificateEnabled !== false,
-        submittedAt: requestedStatus === 'Pending Approval' ? new Date() : null,
+        submittedAt: ['Pending Approval', 'Submitted'].includes(requestedStatus) ? new Date() : null,
         checkInSecret: crypto.randomBytes(16).toString('hex'),
         createdBy: profile.id,
       })
       .returning();
 
-    if (requestedStatus === 'Pending Approval' && targetCollegeId) {
+    if (['Pending Approval', 'Submitted'].includes(requestedStatus) && targetCollegeId) {
+      await db.insert(eventApprovals).values({
+        eventId: created.id,
+        collegeId: targetCollegeId,
+        reviewerId: profile.id,
+        reviewerRole: profile.role,
+        stage: requestedFacultyAdvisorId ? 'faculty_review' : 'admin_review',
+        decision: 'submitted',
+        comments: 'Event submitted for institutional review.',
+      });
+
       const collegeAdmins = await db
         .select()
         .from(profiles)
@@ -290,6 +347,15 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
           'Event Submitted for Approval',
           `${profile.fullName} submitted "${created.title}" for College Admin approval.`,
           '/college-admin/approvals',
+        );
+      }
+      if (requestedFacultyAdvisorId) {
+        await createNotification(
+          requestedFacultyAdvisorId,
+          'event_approval',
+          'Event Assigned for Faculty Review',
+          `${profile.fullName} listed you as Faculty Advisor on "${created.title}".`,
+          '/faculty/approvals',
         );
       }
     }
@@ -343,6 +409,16 @@ eventsAndOperationsRouter.post('/api/events/:id/submit', requireAuth, async (req
       .set({ status: 'Pending Approval', submittedAt: new Date(), updatedAt: new Date() })
       .where(eq(events.id, eventId))
       .returning();
+
+    await db.insert(eventApprovals).values({
+      eventId,
+      collegeId: existing.collegeId,
+      reviewerId: profile.id,
+      reviewerRole: profile.role,
+      stage: existing.facultyAdvisorId ? 'faculty_review' : 'admin_review',
+      decision: 'submitted',
+      comments: 'Submitted for college approval workflow.',
+    });
 
     if (existing.collegeId) {
       const collegeAdmins = await db
@@ -458,6 +534,16 @@ eventsAndOperationsRouter.put('/api/events/:id', requireAuth, async (req: AuthRe
             : existing.submittedAt,
         maxCapacity:
           b.maxCapacity !== undefined ? Math.max(1, Math.min(10000, Number(b.maxCapacity) || 150)) : existing.maxCapacity,
+        facultyAdvisorId:
+          b.facultyAdvisorId !== undefined
+            ? Number(b.facultyAdvisorId) > 0
+              ? Number(b.facultyAdvisorId)
+              : null
+            : existing.facultyAdvisorId,
+        requiredVolunteerCount:
+          b.requiredVolunteerCount !== undefined
+            ? Math.max(0, Math.min(2000, Number(b.requiredVolunteerCount) || 0))
+            : existing.requiredVolunteerCount,
         requiresApproval:
           typeof b.requiresApproval === 'boolean' ? b.requiresApproval : existing.requiresApproval,
         volunteerRecruitmentOpen:
@@ -804,6 +890,7 @@ eventsAndOperationsRouter.get('/api/events/:id/registrations', requireAuth, asyn
           studentEmail: u?.email || '',
           studentCollege: u?.collegeName || '',
           department: u?.department || '',
+          attendanceId: att?.id || null,
           attendanceStatus: att?.status || 'unmarked',
           checkInMethod: att?.checkInMethod || null,
           checkedInAt: att?.checkedInAt || null,
@@ -953,6 +1040,13 @@ eventsAndOperationsRouter.post('/api/events/:id/checkin', requireAuth, async (re
       }
 
       const nextStatus = ['present', 'absent', 'excused'].includes(status) ? status : 'present';
+      const prevRows = await db
+        .select()
+        .from(eventAttendance)
+        .where(and(eq(eventAttendance.eventId, eventId), eq(eventAttendance.userId, reg.userId)))
+        .limit(1);
+      const prevStatus = prevRows[0]?.status || 'unmarked';
+
       const [att] = await db
         .insert(eventAttendance)
         .values({
@@ -974,6 +1068,20 @@ eventsAndOperationsRouter.post('/api/events/:id/checkin', requireAuth, async (re
           },
         })
         .returning();
+
+      if (prevStatus !== nextStatus) {
+        await db.insert(attendanceAuditLogs).values({
+          attendanceType: 'event_participant',
+          attendanceRecordId: att.id,
+          targetUserId: reg.userId,
+          collegeId: event.collegeId,
+          eventId,
+          previousStatus: prevStatus,
+          newStatus: nextStatus,
+          reason: String(req.body?.reason || 'Staff attendance verification'),
+          editedBy: profile.id,
+        });
+      }
 
       res.json({ attendance: att });
       return;
@@ -1323,11 +1431,12 @@ eventsAndOperationsRouter.patch('/api/clubs/:id/members/:memberId', requireAuth,
       return;
     }
 
+    const assignedMemberRole = ['member', 'coordinator', 'volunteer'].includes(role) ? role : 'member';
     const [updated] = await db
       .update(clubMembers)
       .set({
         status,
-        role: ['member', 'coordinator', 'volunteer'].includes(role) ? role : 'member',
+        role: assignedMemberRole,
         reviewedBy: req.profile!.id,
         updatedAt: new Date(),
       })
@@ -1335,12 +1444,46 @@ eventsAndOperationsRouter.patch('/api/clubs/:id/members/:memberId', requireAuth,
       .returning();
 
     if (updated) {
+      if (status === 'active') {
+        await db
+          .insert(userRoles)
+          .values({
+            userId: updated.userId,
+            role: 'club_member',
+            collegeId: club.collegeId,
+            clubId: club.id,
+            status: 'active',
+            grantedBy: req.profile!.id,
+          })
+          .onConflictDoUpdate({
+            target: [userRoles.userId, userRoles.role],
+            set: { status: 'active', clubId: club.id, grantedBy: req.profile!.id, updatedAt: new Date() },
+          });
+
+        if (assignedMemberRole === 'coordinator') {
+          await db
+            .insert(userRoles)
+            .values({
+              userId: updated.userId,
+              role: 'club_coordinator',
+              collegeId: club.collegeId,
+              clubId: club.id,
+              status: 'active',
+              grantedBy: req.profile!.id,
+            })
+            .onConflictDoUpdate({
+              target: [userRoles.userId, userRoles.role],
+              set: { status: 'active', clubId: club.id, grantedBy: req.profile!.id, updatedAt: new Date() },
+            });
+        }
+      }
+
       await createNotification(
         updated.userId,
         'club',
         `Club Request ${status === 'active' ? 'Approved' : 'Declined'}`,
         `Your request to join ${club.name} was ${status === 'active' ? 'approved' : 'declined'}.`,
-        '/campus',
+        status === 'active' ? '/club-member/dashboard' : '/campus',
       );
     }
 
@@ -1470,5 +1613,486 @@ eventsAndOperationsRouter.post('/api/announcements', requireAuth, async (req: Au
   } catch (err) {
     console.error('POST /api/announcements failed:', err);
     res.status(500).json({ error: 'Failed to publish announcement' });
+  }
+});
+
+// ==================== CLUB ACTIVITIES, CLUB ATTENDANCE & CLUB MEMBER WORKSPACE ====================
+eventsAndOperationsRouter.get('/api/clubs/:clubId/activities', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    const clubId = Number(req.params['clubId']);
+    const [rows, attRows] = await Promise.all([
+      db.select().from(clubActivities).where(eq(clubActivities.clubId, clubId)).orderBy(desc(clubActivities.activityDate)),
+      db.select().from(clubActivityAttendance).where(eq(clubActivityAttendance.clubId, clubId)),
+    ]);
+    const userId = req.profile?.id;
+    res.json({
+      activities: rows.map((act) => {
+        const actAtt = attRows.filter((a) => a.activityId === act.id);
+        const myAtt = userId ? actAtt.find((a) => a.userId === userId) : undefined;
+        return {
+          ...act,
+          presentCount: actAtt.filter((a) => a.status === 'present').length,
+          totalMarked: actAtt.length,
+          myAttendanceStatus: myAtt?.status || null,
+        };
+      }),
+    });
+  } catch (err) {
+    console.error('GET /api/clubs/:clubId/activities failed:', err);
+    res.status(500).json({ error: 'Failed to load club activities' });
+  }
+});
+
+eventsAndOperationsRouter.post('/api/clubs/:clubId/activities', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const clubId = Number(req.params['clubId']);
+    const profile = req.profile!;
+    const check = await canManageClubActivity(profile, clubId);
+    if (!check.allowed || !check.club) {
+      res.status(403).json({ error: check.reason || 'Forbidden' });
+      return;
+    }
+    const b = req.body ?? {};
+    if (!b.title || !b.activityDate) {
+      res.status(400).json({ error: 'Activity title and date are required.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(clubActivities)
+      .values({
+        clubId,
+        collegeId: check.club.collegeId,
+        title: String(b.title).trim().slice(0, 160),
+        description: String(b.description || '').trim().slice(0, 1500),
+        activityType: ['Workshop', 'Meeting', 'Practice', 'Project Session', 'Drive'].includes(b.activityType)
+          ? b.activityType
+          : 'Meeting',
+        activityDate: String(b.activityDate).slice(0, 20),
+        startTime: String(b.startTime || '').slice(0, 20),
+        endTime: String(b.endTime || '').slice(0, 20),
+        venue: String(b.venue || '').trim().slice(0, 200),
+        status: ['Scheduled', 'Ongoing', 'Completed', 'Cancelled'].includes(b.status) ? b.status : 'Scheduled',
+        createdBy: profile.id,
+      })
+      .returning();
+
+    res.status(201).json({ activity: created });
+  } catch (err) {
+    console.error('POST /api/clubs/:clubId/activities failed:', err);
+    res.status(500).json({ error: 'Failed to create club activity' });
+  }
+});
+
+eventsAndOperationsRouter.patch('/api/clubs/activities/:activityId', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const activityId = Number(req.params['activityId']);
+    const actRows = await db.select().from(clubActivities).where(eq(clubActivities.id, activityId)).limit(1);
+    const act = actRows[0];
+    if (!act) {
+      res.status(404).json({ error: 'Club activity not found' });
+      return;
+    }
+    const check = await canManageClubActivity(req.profile!, act.clubId);
+    if (!check.allowed) {
+      res.status(403).json({ error: check.reason || 'Forbidden' });
+      return;
+    }
+    const b = req.body ?? {};
+    const [updated] = await db
+      .update(clubActivities)
+      .set({
+        status: ['Scheduled', 'Ongoing', 'Completed', 'Cancelled'].includes(b.status) ? b.status : act.status,
+        title: typeof b.title === 'string' && b.title.trim() ? b.title.trim().slice(0, 160) : act.title,
+        venue: typeof b.venue === 'string' ? b.venue.trim().slice(0, 200) : act.venue,
+        updatedAt: new Date(),
+      })
+      .where(eq(clubActivities.id, activityId))
+      .returning();
+
+    res.json({ activity: updated });
+  } catch (err) {
+    console.error('PATCH /api/clubs/activities/:activityId failed:', err);
+    res.status(500).json({ error: 'Failed to update club activity' });
+  }
+});
+
+eventsAndOperationsRouter.get('/api/clubs/activities/:activityId/attendance', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const activityId = Number(req.params['activityId']);
+    const actRows = await db.select().from(clubActivities).where(eq(clubActivities.id, activityId)).limit(1);
+    const act = actRows[0];
+    if (!act) {
+      res.status(404).json({ error: 'Club activity not found' });
+      return;
+    }
+    const check = await canManageClubActivity(req.profile!, act.clubId);
+    if (!check.allowed) {
+      res.status(403).json({ error: check.reason || 'Forbidden' });
+      return;
+    }
+    const [members, attRows, allProfiles] = await Promise.all([
+      db.select().from(clubMembers).where(and(eq(clubMembers.clubId, act.clubId), eq(clubMembers.status, 'active'))),
+      db.select().from(clubActivityAttendance).where(eq(clubActivityAttendance.activityId, activityId)),
+      db.select().from(profiles),
+    ]);
+    const pMap = new Map(allProfiles.map((p) => [p.id, p]));
+    const attMap = new Map(attRows.map((a) => [a.userId, a]));
+
+    res.json({
+      activity: act,
+      roster: members.map((m) => {
+        const u = pMap.get(m.userId);
+        const att = attMap.get(m.userId);
+        return {
+          userId: m.userId,
+          memberRole: m.role,
+          fullName: u?.fullName || 'Club Member',
+          email: u?.email || '',
+          department: u?.department || '',
+          attendanceStatus: att?.status || 'unmarked',
+          notes: att?.notes || '',
+          markedAt: att?.markedAt || null,
+        };
+      }),
+    });
+  } catch (err) {
+    console.error('GET /api/clubs/activities/:activityId/attendance failed:', err);
+    res.status(500).json({ error: 'Failed to load club activity attendance' });
+  }
+});
+
+eventsAndOperationsRouter.post('/api/clubs/activities/:activityId/attendance', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const activityId = Number(req.params['activityId']);
+    const profile = req.profile!;
+    const { userId, status, notes, reason } = req.body ?? {};
+    const targetUserId = Number(userId);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0 || !['present', 'absent', 'excused'].includes(status)) {
+      res.status(400).json({ error: 'Valid target userId and status (present | absent | excused) are required.' });
+      return;
+    }
+
+    const actRows = await db.select().from(clubActivities).where(eq(clubActivities.id, activityId)).limit(1);
+    const act = actRows[0];
+    if (!act) {
+      res.status(404).json({ error: 'Club activity not found' });
+      return;
+    }
+
+    const check = await canManageClubActivity(profile, act.clubId);
+    if (!check.allowed) {
+      res.status(403).json({ error: check.reason || 'Forbidden' });
+      return;
+    }
+
+    const roleCtx = await getUserRoleContext(profile);
+    if (
+      targetUserId === profile.id &&
+      !roleCtx.authorizedRoles.includes('college_admin') &&
+      !roleCtx.authorizedRoles.includes('platform_admin')
+    ) {
+      res.status(403).json({ error: 'Coordinators cannot verify their own club attendance. Another advisor or admin must verify it.' });
+      return;
+    }
+
+    const prevRows = await db
+      .select()
+      .from(clubActivityAttendance)
+      .where(and(eq(clubActivityAttendance.activityId, activityId), eq(clubActivityAttendance.userId, targetUserId)))
+      .limit(1);
+    const prevStatus = prevRows[0]?.status || 'unmarked';
+
+    const [saved] = await db
+      .insert(clubActivityAttendance)
+      .values({
+        activityId,
+        clubId: act.clubId,
+        userId: targetUserId,
+        status,
+        verificationMethod: 'manual',
+        markedBy: profile.id,
+        notes: typeof notes === 'string' ? notes.trim().slice(0, 300) : '',
+      })
+      .onConflictDoUpdate({
+        target: [clubActivityAttendance.activityId, clubActivityAttendance.userId],
+        set: {
+          status,
+          markedBy: profile.id,
+          notes: typeof notes === 'string' ? notes.trim().slice(0, 300) : '',
+          markedAt: new Date(),
+        },
+      })
+      .returning();
+
+    if (prevStatus !== status) {
+      await db.insert(attendanceAuditLogs).values({
+        attendanceType: 'club_activity',
+        attendanceRecordId: saved.id,
+        targetUserId,
+        collegeId: act.collegeId,
+        clubId: act.clubId,
+        previousStatus: prevStatus,
+        newStatus: status,
+        reason: String(reason || 'Club activity attendance marked'),
+        editedBy: profile.id,
+      });
+    }
+
+    res.json({ attendance: saved });
+  } catch (err) {
+    console.error('POST /api/clubs/activities/:activityId/attendance failed:', err);
+    res.status(500).json({ error: 'Failed to mark club activity attendance' });
+  }
+});
+
+eventsAndOperationsRouter.get(
+  '/api/club-member/overview',
+  requireAuth,
+  requireRole('club_member', 'club_coordinator', 'student', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const profile = req.profile!;
+      const [myMemberships, allClubs, allActivities, myClubAtt, allEvents, allAnns, myCerts, allColleges] =
+        await Promise.all([
+          db.select().from(clubMembers).where(eq(clubMembers.userId, profile.id)),
+          db.select().from(clubs),
+          db.select().from(clubActivities).orderBy(desc(clubActivities.activityDate)),
+          db.select().from(clubActivityAttendance).where(eq(clubActivityAttendance.userId, profile.id)),
+          db.select().from(events).orderBy(events.eventDate),
+          db.select().from(announcements).orderBy(desc(announcements.createdAt)),
+          db.select().from(certificates).where(eq(certificates.recipientUserId, profile.id)),
+          db.select().from(colleges),
+        ]);
+
+      const clubMap = new Map(allClubs.map((c) => [c.id, c]));
+      const collegeMap = new Map(allColleges.map((c) => [c.id, c.name]));
+      const attMap = new Map(myClubAtt.map((a) => [a.activityId, a]));
+
+      const activeMemberships = myMemberships.filter((m) => m.status === 'active');
+      const activeClubIds = new Set(activeMemberships.map((m) => m.clubId));
+
+      const myClubs = activeMemberships
+        .map((m) => {
+          const c = clubMap.get(m.clubId);
+          if (!c) return null;
+          return {
+            ...c,
+            memberRole: m.role,
+            collegeName: c.collegeId ? collegeMap.get(c.collegeId) || '' : '',
+          };
+        })
+        .filter(Boolean);
+
+      const activities = allActivities
+        .filter((a) => activeClubIds.has(a.clubId))
+        .map((a) => ({
+          ...a,
+          clubName: clubMap.get(a.clubId)?.name || 'Club',
+          attendanceStatus: attMap.get(a.id)?.status || 'unmarked',
+          markedAt: attMap.get(a.id)?.markedAt || null,
+        }));
+
+      const clubEvents = allEvents
+        .filter((e) => e.clubId && activeClubIds.has(e.clubId) && PUBLIC_EVENT_STATUSES.includes(e.status))
+        .map((e) => ({ ...e, checkInSecret: undefined }));
+
+      const clubAnnouncements = allAnns.filter((a) => a.clubId && activeClubIds.has(a.clubId));
+      const clubCertificates = myCerts.filter((c) => c.certificateType === 'club_member' || (c.clubId && activeClubIds.has(c.clubId)));
+
+      res.json({
+        clubs: myClubs,
+        pendingMemberships: myMemberships
+          .filter((m) => m.status === 'pending')
+          .map((m) => ({ ...m, clubName: clubMap.get(m.clubId)?.name || 'Club' })),
+        activities,
+        clubEvents,
+        announcements: clubAnnouncements,
+        certificates: clubCertificates,
+        stats: {
+          activeClubsCount: myClubs.length,
+          activitiesCount: activities.length,
+          attendedSessionsCount: myClubAtt.filter((a) => a.status === 'present').length,
+          clubCertificatesCount: clubCertificates.filter((c) => c.status === 'valid').length,
+        },
+      });
+    } catch (err) {
+      console.error('GET /api/club-member/overview failed:', err);
+      res.status(500).json({ error: 'Failed to load Club Member workspace' });
+    }
+  },
+);
+
+// ==================== ATTENDANCE CORRECTIONS & AUDIT TRAIL ====================
+eventsAndOperationsRouter.get('/api/attendance/audit-logs', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const profile = req.profile!;
+    const roleCtx = await getUserRoleContext(profile);
+    const isAdminOrStaff =
+      roleCtx.authorizedRoles.some((r) =>
+        ['platform_admin', 'college_admin', 'college_organizer', 'faculty', 'club_coordinator', 'volunteer_leader'].includes(r),
+      );
+    if (!isAdminOrStaff) {
+      res.status(403).json({ error: 'Only authorized staff can view attendance audit logs.' });
+      return;
+    }
+
+    const isPlatformAdmin = roleCtx.authorizedRoles.includes('platform_admin');
+    const [logs, allProfiles] = await Promise.all([
+      db.select().from(attendanceAuditLogs).orderBy(desc(attendanceAuditLogs.createdAt)),
+      db.select().from(profiles),
+    ]);
+    const pMap = new Map(allProfiles.map((p) => [p.id, p]));
+
+    const filtered = logs.filter((l) => {
+      if (isPlatformAdmin) return true;
+      if (profile.collegeId && l.collegeId && l.collegeId === profile.collegeId) return true;
+      return l.editedBy === profile.id;
+    });
+
+    res.json({
+      logs: filtered.slice(0, 150).map((l) => ({
+        ...l,
+        targetName: l.targetUserId ? pMap.get(l.targetUserId)?.fullName || 'Student' : 'Student',
+        editorName: l.editedBy ? pMap.get(l.editedBy)?.fullName || 'Staff' : 'System',
+      })),
+    });
+  } catch (err) {
+    console.error('GET /api/attendance/audit-logs failed:', err);
+    res.status(500).json({ error: 'Failed to load attendance audit logs' });
+  }
+});
+
+eventsAndOperationsRouter.post('/api/attendance/corrections', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const profile = req.profile!;
+    const { attendanceType, recordId, newStatus, newHours, reason } = req.body ?? {};
+    const targetRecordId = Number(recordId);
+    if (!['event_participant', 'volunteer', 'club_activity'].includes(attendanceType) || !Number.isInteger(targetRecordId)) {
+      res.status(400).json({ error: 'Valid attendanceType and recordId are required.' });
+      return;
+    }
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) {
+      res.status(400).json({ error: 'A correction reason is required for audit compliance.' });
+      return;
+    }
+
+    const roleCtx = await getUserRoleContext(profile);
+    const isAdmin =
+      roleCtx.authorizedRoles.includes('platform_admin') || roleCtx.authorizedRoles.includes('college_admin');
+    const isStaff =
+      isAdmin ||
+      roleCtx.authorizedRoles.includes('college_organizer') ||
+      roleCtx.authorizedRoles.includes('faculty') ||
+      roleCtx.authorizedRoles.includes('club_coordinator');
+
+    if (!isStaff) {
+      res.status(403).json({ error: 'Forbidden: Only authorized staff or admins can submit attendance corrections.' });
+      return;
+    }
+
+    if (attendanceType === 'event_participant') {
+      const rows = await db.select().from(eventAttendance).where(eq(eventAttendance.id, targetRecordId)).limit(1);
+      const rec = rows[0];
+      if (!rec) {
+        res.status(404).json({ error: 'Event attendance record not found' });
+        return;
+      }
+      if (rec.userId === profile.id && !isAdmin) {
+        res.status(403).json({ error: 'You cannot modify your own attendance record.' });
+        return;
+      }
+      const nextStatus = ['present', 'absent', 'excused'].includes(newStatus) ? newStatus : rec.status;
+      const [updated] = await db
+        .update(eventAttendance)
+        .set({ status: nextStatus, verifiedBy: profile.id, checkedInAt: new Date() })
+        .where(eq(eventAttendance.id, targetRecordId))
+        .returning();
+
+      const evRows = await db.select().from(events).where(eq(events.id, rec.eventId)).limit(1);
+      await db.insert(attendanceAuditLogs).values({
+        attendanceType: 'event_participant',
+        attendanceRecordId: rec.id,
+        targetUserId: rec.userId,
+        collegeId: evRows[0]?.collegeId ?? profile.collegeId ?? null,
+        eventId: rec.eventId,
+        previousStatus: rec.status,
+        newStatus: nextStatus,
+        reason: cleanReason.slice(0, 400),
+        editedBy: profile.id,
+      });
+      res.json({ record: updated });
+      return;
+    }
+
+    if (attendanceType === 'volunteer') {
+      const rows = await db.select().from(volunteerAttendance).where(eq(volunteerAttendance.id, targetRecordId)).limit(1);
+      const rec = rows[0];
+      if (!rec) {
+        res.status(404).json({ error: 'Volunteer attendance record not found' });
+        return;
+      }
+      if (rec.userId === profile.id && !isAdmin) {
+        res.status(403).json({ error: 'You cannot modify your own volunteer attendance record.' });
+        return;
+      }
+      const nextStatus = ['present', 'verified', 'absent'].includes(newStatus) ? newStatus : rec.status;
+      const nextHours = newHours !== undefined ? Math.max(0, Math.min(200, Number(newHours) || 0)) : rec.hoursLogged;
+      const [updated] = await db
+        .update(volunteerAttendance)
+        .set({ status: nextStatus, hoursLogged: nextHours, verifiedBy: profile.id, verifiedAt: new Date() })
+        .where(eq(volunteerAttendance.id, targetRecordId))
+        .returning();
+
+      await db.insert(attendanceAuditLogs).values({
+        attendanceType: 'volunteer',
+        attendanceRecordId: rec.id,
+        targetUserId: rec.userId,
+        collegeId: profile.collegeId ?? null,
+        eventId: rec.eventId,
+        previousStatus: rec.status,
+        newStatus: nextStatus,
+        previousHours: rec.hoursLogged,
+        newHours: nextHours,
+        reason: cleanReason.slice(0, 400),
+        editedBy: profile.id,
+      });
+      res.json({ record: updated });
+      return;
+    }
+
+    const rows = await db.select().from(clubActivityAttendance).where(eq(clubActivityAttendance.id, targetRecordId)).limit(1);
+    const rec = rows[0];
+    if (!rec) {
+      res.status(404).json({ error: 'Club activity attendance record not found' });
+      return;
+    }
+    if (rec.userId === profile.id && !isAdmin) {
+      res.status(403).json({ error: 'You cannot modify your own club activity attendance record.' });
+      return;
+    }
+    const nextStatus = ['present', 'absent', 'excused'].includes(newStatus) ? newStatus : rec.status;
+    const [updated] = await db
+      .update(clubActivityAttendance)
+      .set({ status: nextStatus, markedBy: profile.id, markedAt: new Date() })
+      .where(eq(clubActivityAttendance.id, targetRecordId))
+      .returning();
+
+    await db.insert(attendanceAuditLogs).values({
+      attendanceType: 'club_activity',
+      attendanceRecordId: rec.id,
+      targetUserId: rec.userId,
+      collegeId: profile.collegeId ?? null,
+      clubId: rec.clubId,
+      previousStatus: rec.status,
+      newStatus: nextStatus,
+      reason: cleanReason.slice(0, 400),
+      editedBy: profile.id,
+    });
+    res.json({ record: updated });
+  } catch (err) {
+    console.error('POST /api/attendance/corrections failed:', err);
+    res.status(500).json({ error: 'Failed to record attendance correction' });
   }
 });

@@ -152,9 +152,12 @@ interface AdminOverview {
 
 const ALL_ROLES: UserRole[] = [
   'student',
+  'club_member',
+  'volunteer',
+  'volunteer_leader',
+  'club_coordinator',
   'faculty',
   'college_organizer',
-  'club_coordinator',
   'college_admin',
   'platform_admin',
 ];
@@ -179,6 +182,7 @@ export function AdminDashboard({
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
   const [testRecipient, setTestRecipient] = useState('');
   const [userSearch, setUserSearch] = useState('');
+  const [provisionForm, setProvisionForm] = useState({ email: '', collegeId: 0 });
 
   const [globalAnn, setGlobalAnn] = useState({
     title: '',
@@ -446,6 +450,26 @@ export function AdminDashboard({
     }
   };
 
+  const handleProvisionCollegeAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDemoMode) return;
+    const res = await authFetch('/api/admin/college-admins/provision', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: provisionForm.email.trim(),
+        collegeId: provisionForm.collegeId,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(body.error || 'Failed to provision College Admin', 'error');
+      return;
+    }
+    toast(`College Admin provisioned for ${body.user?.fullName || provisionForm.email}.`, 'success');
+    setProvisionForm({ email: '', collegeId: 0 });
+    await loadAdmin();
+  };
+
   const exportCsv = async (type: 'events' | 'certificates' | 'registrations') => {
     if (isDemoMode) return;
     const res = await authFetch(`/api/exports/${type}`);
@@ -672,6 +696,42 @@ export function AdminDashboard({
               className={`w-64 text-xs ${INPUT_CLS}`}
             />
           </div>
+
+          <form onSubmit={handleProvisionCollegeAdmin} className="rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/20 p-4 flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-[11px] font-semibold text-[#CBBCE3] mb-1">Provision Verified College Admin (by Registered Email)</label>
+              <input
+                type="email"
+                required
+                placeholder="admin@college.edu"
+                value={provisionForm.email}
+                onChange={(e) => setProvisionForm((p) => ({ ...p, email: e.target.value }))}
+                className={`w-full text-xs ${INPUT_CLS}`}
+              />
+            </div>
+            <div className="min-w-[200px]">
+              <label className="block text-[11px] font-semibold text-[#CBBCE3] mb-1">Assign Institution</label>
+              <select
+                required
+                value={provisionForm.collegeId || ''}
+                onChange={(e) => setProvisionForm((p) => ({ ...p, collegeId: Number(e.target.value) }))}
+                className={`w-full text-xs ${INPUT_CLS}`}
+              >
+                <option value="">Select college...</option>
+                {data.colleges.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.verificationStatus})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#FF7867] to-[#FFB477] text-[#21152F] text-xs font-semibold whitespace-nowrap"
+            >
+              Provision College Admin
+            </button>
+          </form>
 
           <table className="w-full text-left text-xs">
             <thead className="border-b border-[#B69CFF]/15 text-[#CBBCE3]">

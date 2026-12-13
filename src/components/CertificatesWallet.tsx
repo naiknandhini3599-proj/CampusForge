@@ -99,7 +99,7 @@ export function CertificatesWallet({ navigate }: { navigate: (route: AppRoute) =
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {(['all', 'participant', 'volunteer', 'winner', 'coordinator'] as const).map((t) => (
+        {(['all', 'participant', 'volunteer', 'club_member', 'leadership', 'winner', 'coordinator'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -110,7 +110,7 @@ export function CertificatesWallet({ navigate }: { navigate: (route: AppRoute) =
                 : 'aurora-glass text-[#CBBCE3] hover:text-[#F8F3FF]'
             }`}
           >
-            {t === 'all' ? `All (${certs.length})` : t}
+            {t === 'all' ? `All (${certs.length})` : t.replace('_', ' ')}
           </button>
         ))}
       </div>

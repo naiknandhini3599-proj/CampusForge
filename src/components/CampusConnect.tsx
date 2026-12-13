@@ -27,6 +27,7 @@ export type CampusConnectTab =
   | 'registered'
   | 'competitions'
   | 'clubs'
+  | 'join-club'
   | 'announcements'
   | 'saved'
   | 'proposals';
@@ -412,13 +413,15 @@ export function CampusConnect({ initialTab = 'events' }: { initialTab?: CampusCo
               ? 'Competitions & Hackathons'
               : activeTab === 'registered'
                 ? 'My Event Registrations'
-                : activeTab === 'clubs'
-                  ? 'Clubs & Communities'
-                  : activeTab === 'saved'
-                    ? 'Saved Items'
-                    : activeTab === 'proposals'
-                      ? 'Student Event Proposals'
-                      : 'CampusConnect'}
+                : activeTab === 'join-club'
+                  ? 'Join a Campus Club'
+                  : activeTab === 'clubs'
+                    ? 'Clubs & Communities'
+                    : activeTab === 'saved'
+                      ? 'Saved Items'
+                      : activeTab === 'proposals'
+                        ? 'Student Event Proposals'
+                        : 'CampusConnect'}
           </h1>
           <p className="text-sm text-[#CBBCE3] mt-1">
             Discover verified college events, online & offline sessions, clubs, and institutional notices.
@@ -460,6 +463,7 @@ export function CampusConnect({ initialTab = 'events' }: { initialTab?: CampusCo
           { id: 'registered' as CampusConnectTab, label: 'My Registrations' },
           { id: 'competitions' as CampusConnectTab, label: 'Competitions' },
           { id: 'clubs' as CampusConnectTab, label: 'Clubs' },
+          { id: 'join-club' as CampusConnectTab, label: 'Join a Club' },
           { id: 'announcements' as CampusConnectTab, label: 'Notices' },
           { id: 'proposals' as CampusConnectTab, label: 'Event Proposals' },
           { id: 'saved' as CampusConnectTab, label: 'Saved Items' },
@@ -657,23 +661,32 @@ export function CampusConnect({ initialTab = 'events' }: { initialTab?: CampusCo
       )}
 
       {/* CLUBS & COMMUNITIES */}
-      {activeTab === 'clubs' && (
+      {(activeTab === 'clubs' || activeTab === 'join-club') && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {CLUB_CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setClubCat(cat)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                  clubCat === cat
-                    ? 'bg-[#B69CFF]/20 border-[#B69CFF]/45 text-[#F8F3FF]'
-                    : 'bg-[#21152F]/60 border-[#B69CFF]/15 text-[#CBBCE3]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CLUB_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setClubCat(cat)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    clubCat === cat
+                      ? 'bg-[#B69CFF]/20 border-[#B69CFF]/45 text-[#F8F3FF]'
+                      : 'bg-[#21152F]/60 border-[#B69CFF]/15 text-[#CBBCE3]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={clubJoinMsg}
+              onChange={(e) => setClubJoinMsg(e.target.value)}
+              placeholder="Optional note for club join request..."
+              className="h-9 px-3 rounded-lg bg-[#21152F]/75 border border-[#B69CFF]/25 text-xs text-[#F8F3FF] placeholder:text-[#9D8CB8] w-full sm:w-72"
+            />
           </div>
 
           {clubsList.length === 0 ? (

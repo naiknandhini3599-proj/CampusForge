@@ -44,6 +44,7 @@ export type CollegeAdminSection =
   | 'clubs'
   | 'events'
   | 'approvals'
+  | 'policies'
   | 'announcements'
   | 'reports'
   | 'analytics'
@@ -99,6 +100,8 @@ interface CollegeClubRow {
   meetingSchedule: string;
   coordinatorId?: number | null;
   coordinatorName?: string;
+  facultyAdvisorId?: number | null;
+  facultyAdvisorName?: string;
 }
 
 interface AuditRow {
@@ -178,13 +181,48 @@ export function CollegeAdminDashboard({
     proposals: EventProposalItem[];
     announcements: CampusAnnouncement[];
     auditLogs: AuditRow[];
+    policies?: {
+      approvalPolicy?: {
+        workflowType: 'standard' | 'faculty_then_admin' | 'coordinator_then_faculty_admin' | 'direct_admin';
+        requireFacultyAdvisorForClubs: boolean;
+        requireFacultyApprovalForClubEvents: boolean;
+        allowOrganizerDirectPublish: boolean;
+        allowCoordinatorVolunteerSelection: boolean;
+      } | null;
+      clubHierarchyPolicy?: {
+        allowClubMemberJoinAutoApprove: boolean;
+        allowCoordinatorPromoteVolunteerLeader: boolean;
+        requireFacultyForVolunteerLeader: boolean;
+      } | null;
+    };
+    volunteerTeams?: { id: number; name: string; locationArea: string }[];
+    volunteerLeaders?: { id: number; teamId: number; userId: number; title: string; userName: string; teamName: string }[];
+    eventApprovals?: { id: number; eventId: number; stage: string; decision: string; comments: string; reviewerName: string; createdAt: string }[];
+    attendanceSummary?: {
+      eventPresentCount: number;
+      volunteerVerifiedCount: number;
+      clubActivityPresentCount: number;
+      recentAuditLogs?: { id: number; attendanceType: string; targetUserName: string; editorName: string; previousStatus: string; newStatus: string; reason: string; createdAt: string }[];
+    };
   } | null>(null);
 
   const [reviewNotesMap, setReviewNotesMap] = useState<Record<number, string>>({});
+  const [overrideFacultyMap, setOverrideFacultyMap] = useState<Record<number, boolean>>({});
   const [proposalNotesMap, setProposalNotesMap] = useState<Record<number, string>>({});
   const [roleReqNotesMap, setRoleReqNotesMap] = useState<Record<number, string>>({});
   const [studentSearch, setStudentSearch] = useState('');
   const [facultyAssignForm, setFacultyAssignForm] = useState({ eventId: 0, facultyId: 0, roleLabel: 'Faculty Advisor' });
+  const [volLeaderForm, setVolLeaderForm] = useState({ teamId: 0, userId: 0, title: 'Volunteer Leader' });
+  const [policyForm, setPolicyForm] = useState({
+    workflowType: 'standard' as 'standard' | 'faculty_then_admin' | 'coordinator_then_faculty_admin' | 'direct_admin',
+    requireFacultyAdvisorForClubs: false,
+    requireFacultyApprovalForClubEvents: false,
+    allowOrganizerDirectPublish: false,
+    allowCoordinatorVolunteerSelection: true,
+    allowClubMemberJoinAutoApprove: false,
+    allowCoordinatorPromoteVolunteerLeader: true,
+    requireFacultyForVolunteerLeader: false,
+  });
 
   // Register new college form
   const [regForm, setRegForm] = useState({
@@ -368,6 +406,12 @@ export function CollegeAdminDashboard({
         if (ovRes.ok) {
           const ov = await ovRes.json();
           setManagedOverview(ov);
+          if (ov.policies?.approvalPolicy && ov.policies?.clubHierarchyPolicy) {
+            setPolicyForm({
+              ...ov.policies.approvalPolicy,
+              ...ov.policies.clubHierarchyPolicy,
+            });
+          }
           if (ov.college) {
             setEditCollege({
               description: ov.college.description || '',
@@ -513,7 +557,7 @@ export function CollegeAdminDashboard({
 
   const handleEventReview = async (
     eventId: number,
-    decision: 'approve' | 'publish' | 'request_changes' | 'reject' | 'cancel',
+    decision: 'under_review' | 'approve' | 'publish' | 'request_changes' | 'reject' | 'cancel',
   ) => {
     if (isDemoMode) {
       toast('Demo Mode is read-only.', 'info');
@@ -524,6 +568,7 @@ export function CollegeAdminDashboard({
       body: JSON.stringify({
         decision,
         reviewNotes: reviewNotesMap[eventId] || '',
+        overrideFacultyApproval: Boolean(overrideFacultyMap[eventId]),
         cancellationReason: decision === 'cancel' ? reviewNotesMap[eventId] || 'Cancelled by College Admin' : undefined,
       }),
     });
@@ -713,6 +758,71 @@ export function CollegeAdminDashboard({
     await loadData();
   };
 
+  const handleAssignClubFacultyAdvisor = async (clubId: number, facultyId: number) => {
+    if (isDemoMode || !facultyId) return;
+    const res = await authFetch(`/api/college-admin/clubs/${clubId}/faculty-advisor`, {
+      method: 'PATCH',
+      body: JSON.stringify({ facultyId, roleLabel: 'Faculty Advisor' }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to assign club Faculty Advisor', 'error');
+      return;
+    }
+    toast('Club Faculty Advisor assigned.', 'success');
+    await loadData();
+  };
+
+  const handleAppointVolunteerLeader = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDemoMode || !volLeaderForm.teamId || !volLeaderForm.userId) return;
+    const res = await authFetch('/api/college-admin/volunteer-leaders', {
+      method: 'POST',
+      body: JSON.stringify(volLeaderForm),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to appoint Volunteer Leader', 'error');
+      return;
+    }
+    toast('Volunteer Leader appointed!', 'success');
+    setVolLeaderForm({ teamId: 0, userId: 0, title: 'Volunteer Leader' });
+    await loadData();
+  };
+
+  const handleSavePolicies = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDemoMode) {
+      toast('Demo Mode is read-only.', 'info');
+      return;
+    }
+    const res = await authFetch('/api/college-admin/policies', {
+      method: 'PUT',
+      body: JSON.stringify({
+        collegeId: managedOverview?.college?.id,
+        approvalPolicy: {
+          workflowType: policyForm.workflowType,
+          requireFacultyAdvisorForClubs: policyForm.requireFacultyAdvisorForClubs,
+          requireFacultyApprovalForClubEvents: policyForm.requireFacultyApprovalForClubEvents,
+          allowOrganizerDirectPublish: policyForm.allowOrganizerDirectPublish,
+          allowCoordinatorVolunteerSelection: policyForm.allowCoordinatorVolunteerSelection,
+        },
+        clubHierarchyPolicy: {
+          allowClubMemberJoinAutoApprove: policyForm.allowClubMemberJoinAutoApprove,
+          allowCoordinatorPromoteVolunteerLeader: policyForm.allowCoordinatorPromoteVolunteerLeader,
+          requireFacultyForVolunteerLeader: policyForm.requireFacultyForVolunteerLeader,
+        },
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to save policies', 'error');
+      return;
+    }
+    toast('Institutional approval & hierarchy policies updated!', 'success');
+    await loadData();
+  };
+
   const handleOpenPrivateDoc = async (fileId: number, fileName: string) => {
     try {
       const res = await authFetch(`/api/files/${fileId}`);
@@ -802,6 +912,7 @@ export function CollegeAdminDashboard({
             ['/college-admin/coordinators', 'Coordinators', 'coordinators'],
             ['/college-admin/clubs', `Clubs (${clubsList.length})`, 'clubs'],
             ['/college-admin/events', `Events (${eventsList.length})`, 'events'],
+            ['/college-admin/policies', 'Policies', 'policies'],
             ['/college-admin/announcements', 'Notices', 'announcements'],
             ['/college-admin/analytics', 'Analytics', 'analytics'],
             ['/college-admin/reports', 'Exports', 'reports'],
@@ -945,6 +1056,22 @@ export function CollegeAdminDashboard({
                         onChange={(e) => setReviewNotesMap((p) => ({ ...p, [ev.id]: e.target.value }))}
                         className="flex-1 min-w-[220px] h-9 px-3 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-[#F8F3FF] placeholder:text-[#9D8CB8]"
                       />
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#CBBCE3] px-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(overrideFacultyMap[ev.id])}
+                          onChange={(e) => setOverrideFacultyMap((p) => ({ ...p, [ev.id]: e.target.checked }))}
+                          className="accent-[#FFB477]"
+                        />
+                        Override Faculty Step
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleEventReview(ev.id, 'under_review')}
+                        className="px-3 py-1.5 rounded-lg border border-[#B69CFF]/30 text-[#B69CFF] font-semibold"
+                      >
+                        Under Review
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleEventReview(ev.id, 'publish')}
@@ -979,6 +1106,24 @@ export function CollegeAdminDashboard({
               </div>
             )}
           </div>
+
+          {(managedOverview?.eventApprovals || []).length > 0 && (
+            <div className="rounded-2xl aurora-glass p-5 space-y-2">
+              <h3 className="text-sm font-bold text-[#F8F3FF]">Multi-Stage Approval Audit Trail</h3>
+              <div className="divide-y divide-[#B69CFF]/15 text-xs">
+                {(managedOverview?.eventApprovals || []).slice(0, 12).map((ap) => (
+                  <div key={ap.id} className="py-2 flex flex-wrap justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-[#FFB477] uppercase">{ap.stage}</span>
+                      <span className="ml-2 font-bold text-[#F8F3FF] capitalize">{ap.decision.replace('_', ' ')}</span>
+                      <span className="ml-2 text-[#CBBCE3]">by {ap.reviewerName} (Event #{ap.eventId})</span>
+                    </div>
+                    <span className="font-mono text-[#CBBCE3]">{ap.createdAt.slice(0, 10)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Student Event Proposals */}
           <div className="rounded-2xl aurora-glass p-5 space-y-4">
@@ -1239,6 +1384,48 @@ export function CollegeAdminDashboard({
               </div>
             )}
           </form>
+
+          <form onSubmit={handleAppointVolunteerLeader} className="lg:col-span-2 rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#F8F3FF]">Appoint Volunteer Team Leader</h2>
+            <div className="grid sm:grid-cols-4 gap-3">
+              <select
+                required
+                value={volLeaderForm.teamId || ''}
+                onChange={(e) => setVolLeaderForm((p) => ({ ...p, teamId: Number(e.target.value) }))}
+                className={`text-xs ${INPUT_CLS}`}
+              >
+                <option value="">Select volunteer team...</option>
+                {(managedOverview?.volunteerTeams || []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                required
+                value={volLeaderForm.userId || ''}
+                onChange={(e) => setVolLeaderForm((p) => ({ ...p, userId: Number(e.target.value) }))}
+                className={`text-xs ${INPUT_CLS}`}
+              >
+                <option value="">Select college student...</option>
+                {studentsList.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.fullName} ({st.email})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="Leader Title"
+                value={volLeaderForm.title}
+                onChange={(e) => setVolLeaderForm((p) => ({ ...p, title: e.target.value }))}
+                className={`text-xs ${INPUT_CLS}`}
+              />
+              <button type="submit" className="h-10 rounded-xl bg-gradient-to-r from-[#FF7867] to-[#FFB477] text-[#21152F] text-xs font-semibold">
+                Appoint Volunteer Leader
+              </button>
+            </div>
+          </form>
         </div>
       ) : effectiveSection === 'role-requests' ? (
         <div className="rounded-2xl aurora-glass p-5 space-y-4">
@@ -1450,26 +1637,97 @@ export function CollegeAdminDashboard({
                     <p className="font-bold text-[#F8F3FF]">{c.name}</p>
                     <span className="text-[#FF7867] font-semibold">{c.category}</span>
                   </div>
-                  <p className="text-[#CBBCE3]">Current Coordinator: {c.coordinatorName || 'Unassigned'}</p>
-                  <select
-                    value={c.coordinatorId || 0}
-                    onChange={(e) => handleAssignClubCoordinator(c.id, Number(e.target.value))}
-                    className="w-full h-9 px-2.5 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-xs text-[#F8F3FF]"
-                  >
-                    <option value={0}>Reassign coordinator...</option>
-                    {memberships
-                      .filter((m) => m.status === 'approved')
-                      .map((m) => (
-                        <option key={m.userId} value={m.userId}>
-                          {m.userName} ({m.userEmail})
+                  <p className="text-[#CBBCE3]">
+                    Coordinator: {c.coordinatorName || 'Unassigned'} · Faculty Advisor: {c.facultyAdvisorName || 'Unassigned'}
+                  </p>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    <select
+                      value={c.coordinatorId || 0}
+                      onChange={(e) => handleAssignClubCoordinator(c.id, Number(e.target.value))}
+                      className="w-full h-9 px-2.5 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-xs text-[#F8F3FF]"
+                    >
+                      <option value={0}>Reassign coordinator...</option>
+                      {memberships
+                        .filter((m) => m.status === 'approved')
+                        .map((m) => (
+                          <option key={m.userId} value={m.userId}>
+                            {m.userName} ({m.userEmail})
+                          </option>
+                        ))}
+                    </select>
+                    <select
+                      value={c.facultyAdvisorId || 0}
+                      onChange={(e) => handleAssignClubFacultyAdvisor(c.id, Number(e.target.value))}
+                      className="w-full h-9 px-2.5 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-xs text-[#F8F3FF]"
+                    >
+                      <option value={0}>Assign Faculty Advisor...</option>
+                      {facultyList.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.fullName} ({f.department || f.email})
                         </option>
                       ))}
-                  </select>
+                    </select>
+                  </div>
                 </div>
               ))
             )}
           </div>
         </div>
+      ) : effectiveSection === 'policies' ? (
+        <form onSubmit={handleSavePolicies} className="rounded-2xl aurora-glass p-6 space-y-5 max-w-3xl">
+          <div>
+            <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#FFB477]" /> Configurable Event Approval & Club Hierarchy Policies
+            </h2>
+            <p className="text-xs text-[#CBBCE3] mt-0.5">
+              Define multi-stage event endorsement rules, club faculty supervision requirements, and volunteer leadership policies for your college.
+            </p>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#F8F3FF] mb-1">Default Event Approval Workflow</label>
+            <select
+              value={policyForm.workflowType}
+              onChange={(e) =>
+                setPolicyForm((p) => ({
+                  ...p,
+                  workflowType: e.target.value as typeof policyForm.workflowType,
+                }))
+              }
+              className={`w-full text-xs ${INPUT_CLS}`}
+            >
+              <option value="standard">Standard (Organizer → College Admin)</option>
+              <option value="faculty_then_admin">Multi-Stage (Organizer → Faculty Endorsement → College Admin)</option>
+              <option value="coordinator_then_faculty_admin">Strict Club Hierarchy (Coordinator → Faculty → College Admin)</option>
+              <option value="direct_admin">Direct College Admin Publishing</option>
+            </select>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3 text-xs text-[#CBBCE3]">
+            {(
+              [
+                ['requireFacultyAdvisorForClubs', 'Require Faculty Advisor for Clubs'],
+                ['requireFacultyApprovalForClubEvents', 'Require Faculty Endorsement for Club Events'],
+                ['allowOrganizerDirectPublish', 'Allow Authorized Organizers to Direct-Publish'],
+                ['allowCoordinatorVolunteerSelection', 'Allow Club Coordinators to Select Volunteers'],
+                ['allowClubMemberJoinAutoApprove', 'Auto-Approve Student Club Join Requests'],
+                ['allowCoordinatorPromoteVolunteerLeader', 'Allow Coordinators to Promote Volunteer Leaders'],
+                ['requireFacultyForVolunteerLeader', 'Require Faculty Approval for Volunteer Leaders'],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2.5 p-3 rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/15 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(policyForm[key])}
+                  onChange={(e) => setPolicyForm((p) => ({ ...p, [key]: e.target.checked }))}
+                  className="w-4 h-4 accent-[#B69CFF]"
+                />
+                <span className="text-[#F8F3FF] font-medium">{label}</span>
+              </label>
+            ))}
+          </div>
+          <button type="submit" className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7867] to-[#FFB477] text-[#21152F] text-xs font-semibold">
+            Save Governance Policies
+          </button>
+        </form>
       ) : effectiveSection === 'events' ? (
         <div className="rounded-2xl aurora-glass p-5 space-y-3">
           <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
@@ -1564,6 +1822,22 @@ export function CollegeAdminDashboard({
               </button>
             </div>
           </div>
+          {managedOverview?.attendanceSummary && (
+            <div className="grid grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/15 p-3.5">
+                <p className="text-[#CBBCE3]">Verified Event Check-Ins</p>
+                <p className="text-xl font-bold text-[#B69CFF] font-mono mt-1">{managedOverview.attendanceSummary.eventPresentCount}</p>
+              </div>
+              <div className="rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/15 p-3.5">
+                <p className="text-[#CBBCE3]">Verified Volunteer Shifts</p>
+                <p className="text-xl font-bold text-[#FF7867] font-mono mt-1">{managedOverview.attendanceSummary.volunteerVerifiedCount}</p>
+              </div>
+              <div className="rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/15 p-3.5">
+                <p className="text-[#CBBCE3]">Club Activity Attendance</p>
+                <p className="text-xl font-bold text-emerald-300 font-mono mt-1">{managedOverview.attendanceSummary.clubActivityPresentCount}</p>
+              </div>
+            </div>
+          )}
           {chartData.length > 0 && (
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">

@@ -3,17 +3,23 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
 import {
+  clubCoordinators,
+  clubFacultyAssignments,
   clubMembers,
   clubs,
   collegeMemberships,
   colleges,
   organizerPermissions,
   profiles,
+  roleAssignments,
   userRoles,
   userSettings,
+  volunteerApplications,
+  volunteerAssignments,
+  volunteerLeaders,
   type UserRole,
 } from '../db/schema.ts';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
@@ -35,6 +41,8 @@ export interface UserRoleContext {
   authorizedRoles: UserRole[];
   assignedClubIds: number[];
   assignedClubs: (typeof clubs.$inferSelect)[];
+  advisedClubIds: number[];
+  assignedTeamIds: number[];
   organizerPermissions: typeof organizerPermissions.$inferSelect | null;
 }
 
@@ -54,8 +62,11 @@ export function normalizeRole(role?: string | null): UserRole {
   if (role === 'admin' || role === 'platform_admin') return 'platform_admin';
   if (role === 'college_admin') return 'college_admin';
   if (role === 'college_organizer') return 'college_organizer';
-  if (role === 'club_coordinator') return 'club_coordinator';
   if (role === 'faculty') return 'faculty';
+  if (role === 'club_coordinator') return 'club_coordinator';
+  if (role === 'volunteer_leader') return 'volunteer_leader';
+  if (role === 'volunteer') return 'volunteer';
+  if (role === 'club_member') return 'club_member';
   return 'student';
 }
 
@@ -135,19 +146,49 @@ export async function syncUserProfile(decoded: DecodedIdToken) {
 }
 
 export async function getUserRoleContext(profile: typeof profiles.$inferSelect): Promise<UserRoleContext> {
-  const [roleRows, memberships, coordClubs, coordClubMembers, permRows] = await Promise.all([
+  const [
+    roleRows,
+    roleAssignmentRows,
+    memberships,
+    coordClubs,
+    facultyClubs,
+    allUserClubMembers,
+    clubCoordRows,
+    clubFacultyRows,
+    volAppRows,
+    volAssignRows,
+    volLeaderRows,
+    permRows,
+  ] = await Promise.all([
     db.select().from(userRoles).where(and(eq(userRoles.userId, profile.id), eq(userRoles.status, 'active'))),
+    db.select().from(roleAssignments).where(and(eq(roleAssignments.userId, profile.id), eq(roleAssignments.status, 'active'))),
     db
       .select()
       .from(collegeMemberships)
       .where(and(eq(collegeMemberships.userId, profile.id), eq(collegeMemberships.status, 'approved'))),
     db.select().from(clubs).where(eq(clubs.coordinatorId, profile.id)),
+    db.select().from(clubs).where(eq(clubs.facultyAdvisorId, profile.id)),
+    db.select().from(clubMembers).where(and(eq(clubMembers.userId, profile.id), eq(clubMembers.status, 'active'))),
     db
       .select()
-      .from(clubMembers)
-      .where(
-        and(eq(clubMembers.userId, profile.id), eq(clubMembers.status, 'active'), eq(clubMembers.role, 'coordinator')),
-      ),
+      .from(clubCoordinators)
+      .where(and(eq(clubCoordinators.userId, profile.id), eq(clubCoordinators.status, 'active'))),
+    db
+      .select()
+      .from(clubFacultyAssignments)
+      .where(and(eq(clubFacultyAssignments.facultyId, profile.id), eq(clubFacultyAssignments.status, 'active'))),
+    db
+      .select()
+      .from(volunteerApplications)
+      .where(and(eq(volunteerApplications.userId, profile.id), inArray(volunteerApplications.status, ['selected', 'approved']))),
+    db
+      .select()
+      .from(volunteerAssignments)
+      .where(and(eq(volunteerAssignments.userId, profile.id), inArray(volunteerAssignments.status, ['active', 'completed']))),
+    db
+      .select()
+      .from(volunteerLeaders)
+      .where(and(eq(volunteerLeaders.userId, profile.id), eq(volunteerLeaders.status, 'active'))),
     profile.collegeId
       ? db
           .select()
@@ -168,6 +209,9 @@ export async function getUserRoleContext(profile: typeof profiles.$inferSelect):
   for (const r of roleRows) {
     roleSet.add(normalizeRole(r.role));
   }
+  for (const ra of roleAssignmentRows) {
+    roleSet.add(normalizeRole(ra.role));
+  }
   for (const m of memberships) {
     const mr = normalizeRole(m.membershipRole);
     if (mr === 'college_admin' || mr === 'college_organizer' || mr === 'club_coordinator' || mr === 'faculty') {
@@ -175,24 +219,65 @@ export async function getUserRoleContext(profile: typeof profiles.$inferSelect):
     }
   }
 
+  // Derive Club Member & Club Coordinator from active club memberships & coordinator tables
+  if (allUserClubMembers.length > 0) {
+    roleSet.add('club_member');
+  }
+
+  const coordClubMembers = allUserClubMembers.filter((cm) => cm.role === 'coordinator');
   const assignedClubIdSet = new Set<number>(coordClubs.map((c) => c.id));
   for (const cm of coordClubMembers) {
     assignedClubIdSet.add(cm.clubId);
   }
-  let allAssignedClubs = coordClubs;
-  if (coordClubMembers.length > 0) {
-    const extraIds = coordClubMembers.map((cm) => cm.clubId).filter((id) => !coordClubs.some((c) => c.id === id));
-    if (extraIds.length > 0) {
-      const allClubs = await db.select().from(clubs);
-      allAssignedClubs = [...coordClubs, ...allClubs.filter((c) => extraIds.includes(c.id))];
+  for (const cc of clubCoordRows) {
+    assignedClubIdSet.add(cc.clubId);
+  }
+  for (const r of roleRows) {
+    if (r.role === 'club_coordinator' && r.clubId) {
+      assignedClubIdSet.add(r.clubId);
     }
+  }
+
+  let allAssignedClubs = coordClubs;
+  const extraClubIds = Array.from(assignedClubIdSet).filter((id) => !coordClubs.some((c) => c.id === id));
+  if (extraClubIds.length > 0) {
+    const extraClubs = await db.select().from(clubs).where(inArray(clubs.id, extraClubIds));
+    allAssignedClubs = [...coordClubs, ...extraClubs];
   }
 
   if (assignedClubIdSet.size > 0) {
     roleSet.add('club_coordinator');
   }
 
-  // If organizer permissions were explicitly revoked and no active college_organizer userRoles, ensure check respects it
+  // Derive Faculty Advisor club scope
+  const advisedClubIdSet = new Set<number>(facultyClubs.map((c) => c.id));
+  for (const cf of clubFacultyRows) {
+    advisedClubIdSet.add(cf.clubId);
+  }
+  if (advisedClubIdSet.size > 0) {
+    roleSet.add('faculty');
+  }
+
+  // Derive Volunteer & Volunteer Leader from selections/assignments/leaders on single account
+  if (volAppRows.length > 0 || volAssignRows.length > 0 || allUserClubMembers.some((m) => m.role === 'volunteer')) {
+    roleSet.add('volunteer');
+  }
+
+  const assignedTeamIdSet = new Set<number>();
+  for (const vl of volLeaderRows) {
+    assignedTeamIdSet.add(vl.teamId);
+  }
+  for (const va of volAssignRows) {
+    if (va.isTeamLeader && va.teamId) {
+      assignedTeamIdSet.add(va.teamId);
+    }
+  }
+  if (assignedTeamIdSet.size > 0 || volLeaderRows.length > 0 || volAssignRows.some((va) => va.isTeamLeader)) {
+    roleSet.add('volunteer_leader');
+    roleSet.add('volunteer');
+  }
+
+  // Respect revoked organizer permissions unless explicitly active in userRoles
   const perm = permRows[0] ?? null;
   if (perm && perm.status !== 'active' && !roleRows.some((r) => r.role === 'college_organizer')) {
     roleSet.delete('college_organizer');
@@ -202,8 +287,11 @@ export async function getUserRoleContext(profile: typeof profiles.$inferSelect):
     'platform_admin',
     'college_admin',
     'college_organizer',
-    'club_coordinator',
     'faculty',
+    'club_coordinator',
+    'volunteer_leader',
+    'volunteer',
+    'club_member',
     'student',
   ];
   const authorizedRoles = order.filter((r) => roleSet.has(r));
@@ -214,6 +302,8 @@ export async function getUserRoleContext(profile: typeof profiles.$inferSelect):
     authorizedRoles,
     assignedClubIds: Array.from(assignedClubIdSet),
     assignedClubs: allAssignedClubs,
+    advisedClubIds: Array.from(advisedClubIdSet),
+    assignedTeamIds: Array.from(assignedTeamIdSet),
     organizerPermissions: perm,
   };
 }
@@ -442,6 +532,51 @@ export async function canManageCollegeEvents(
   clubId?: number | null,
 ): Promise<{ allowed: boolean; reason?: string; canPublishDirectly?: boolean }> {
   return canManageEventAction(profile, { collegeId, clubId, action: 'edit_event' });
+}
+
+export async function canManageClubActivity(
+  profile: typeof profiles.$inferSelect,
+  clubId: number,
+): Promise<{ allowed: boolean; club?: typeof clubs.$inferSelect; reason?: string }> {
+  const clubRows = await db.select().from(clubs).where(eq(clubs.id, clubId)).limit(1);
+  const club = clubRows[0];
+  if (!club) {
+    return { allowed: false, reason: 'Club not found' };
+  }
+  const ctx = await getUserRoleContext(profile);
+  if (ctx.authorizedRoles.includes('platform_admin')) {
+    return { allowed: true, club };
+  }
+  if (ctx.authorizedRoles.includes('college_admin') && profile.collegeId && club.collegeId === profile.collegeId) {
+    return { allowed: true, club };
+  }
+  if (ctx.assignedClubIds.includes(clubId)) {
+    return { allowed: true, club };
+  }
+  if (ctx.authorizedRoles.includes('faculty') && ctx.advisedClubIds.includes(clubId)) {
+    return { allowed: true, club };
+  }
+  return {
+    allowed: false,
+    club,
+    reason: 'Only assigned Club Coordinators, Faculty Advisors, or College Admins can manage this club activity.',
+  };
+}
+
+export async function canManageVolunteerTeam(
+  profile: typeof profiles.$inferSelect,
+  teamCollegeId: number | null | undefined,
+  teamId: number,
+  teamClubId?: number | null,
+): Promise<boolean> {
+  const ctx = await getUserRoleContext(profile);
+  if (ctx.authorizedRoles.includes('platform_admin')) return true;
+  if (ctx.authorizedRoles.includes('college_admin') && profile.collegeId && teamCollegeId === profile.collegeId) return true;
+  if (ctx.authorizedRoles.includes('college_organizer') && profile.collegeId && teamCollegeId === profile.collegeId) return true;
+  if (teamClubId && ctx.assignedClubIds.includes(teamClubId)) return true;
+  if (teamClubId && ctx.advisedClubIds.includes(teamClubId)) return true;
+  if (ctx.assignedTeamIds.includes(teamId)) return true;
+  return false;
 }
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();

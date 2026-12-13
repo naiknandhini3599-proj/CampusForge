@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  Building2,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
@@ -11,6 +12,7 @@ import {
   Megaphone,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Star,
   Trash2,
   Users,
@@ -80,8 +82,24 @@ interface FacultyOverviewPayload {
   reviews: (FacultyProjectReviewItem & { projectTitle: string; studentName: string })[];
   mentorships: FacultyMentorshipItem[];
   assignedEvents: { assignmentId: number; roleLabel: string; event: CampusEvent }[];
-  collegeEvents: CampusEvent[];
+  collegeEvents: (CampusEvent & { clubName?: string })[];
   announcements: CampusAnnouncement[];
+  assignedClubs?: { id: number; name: string; category: string; description: string; meetingSchedule: string; memberCount: number; pendingCount: number; activitiesCount: number }[];
+  allCollegeClubs?: { id: number; name: string; category: string; coordinatorName: string; facultyAdvisorName: string; memberCount: number; pendingCount: number }[];
+  membershipRequests?: { id: number; clubId: number; clubName: string; userId: number; userName: string; userEmail: string; department: string; joinMessage: string; createdAt: string }[];
+  clubMembers?: { id: number; clubId: number; userId: number; userName: string; userEmail: string; role: string; status: string }[];
+  volunteerApplications?: { id: number; opportunityId: number; userId: number; studentName: string; studentEmail: string; eventTitle: string; motivation: string; preferredTeam: string; availability: string; status: string; reviewNotes: string }[];
+  volunteerTeams?: { id: number; name: string; locationArea: string; clubId?: number | null; eventId?: number | null }[];
+  volunteerLeaders?: { id: number; teamId: number; userId: number; title: string; userName: string; userEmail: string; teamName: string }[];
+  proposals?: { id: number; title: string; category: string; format: string; proposedDate: string; description: string; status: string; reviewNotes: string; proposerName: string; proposerEmail: string; clubName: string }[];
+  eventApprovals?: { id: number; eventId: number; stage: string; decision: string; comments: string; reviewerName: string; createdAt: string }[];
+  reports?: { id: number; targetType: string; targetId: number; reason: string; status: string; reporterName: string; createdAt: string }[];
+  attendanceSummary?: {
+    eventPresentCount: number;
+    volunteerVerifiedCount: number;
+    clubActivityPresentCount: number;
+    clubActivitiesCount: number;
+  };
   analytics: {
     classesCount: number;
     studentsCount: number;
@@ -89,6 +107,8 @@ interface FacultyOverviewPayload {
     reviewsCount: number;
     pendingMentorshipsCount: number;
     assignedEventsCount: number;
+    assignedClubsCount?: number;
+    pendingApprovalsCount?: number;
     departmentBreakdown: { department: string; count: number }[];
     projectStatusBreakdown: { status: string; count: number }[];
   };
@@ -184,6 +204,22 @@ const DEMO_FACULTY_PAYLOAD: FacultyOverviewPayload = {
   assignedEvents: [],
   collegeEvents: [],
   announcements: [],
+  assignedClubs: [],
+  allCollegeClubs: [],
+  membershipRequests: [],
+  clubMembers: [],
+  volunteerApplications: [],
+  volunteerTeams: [],
+  volunteerLeaders: [],
+  proposals: [],
+  eventApprovals: [],
+  reports: [],
+  attendanceSummary: {
+    eventPresentCount: 0,
+    volunteerVerifiedCount: 0,
+    clubActivityPresentCount: 0,
+    clubActivitiesCount: 0,
+  },
   analytics: {
     classesCount: 1,
     studentsCount: 1,
@@ -191,6 +227,8 @@ const DEMO_FACULTY_PAYLOAD: FacultyOverviewPayload = {
     reviewsCount: 0,
     pendingMentorshipsCount: 1,
     assignedEventsCount: 0,
+    assignedClubsCount: 0,
+    pendingApprovalsCount: 0,
     departmentBreakdown: [{ department: 'Computer Engineering', count: 1 }],
     projectStatusBreakdown: [
       { status: 'Ideation', count: 0 },
@@ -208,11 +246,16 @@ export function FacultyDashboard({
     | 'dashboard'
     | 'classes'
     | 'students'
+    | 'clubs'
+    | 'volunteers'
+    | 'approvals'
     | 'supervision'
     | 'reviews'
     | 'mentorship'
     | 'announcements'
     | 'events'
+    | 'attendance'
+    | 'reports'
     | 'performance'
     | 'notifications'
     | 'profile'
@@ -225,6 +268,9 @@ export function FacultyDashboard({
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<FacultyOverviewPayload | null>(null);
   const [studentSearch, setStudentSearch] = useState('');
+  const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
+  const [volTeamChoice, setVolTeamChoice] = useState<Record<number, number>>({});
+  const [leaderForm, setLeaderForm] = useState({ teamId: 0, userId: 0, title: 'Volunteer Team Leader' });
 
   // Create class form
   const [classForm, setClassForm] = useState({
@@ -393,6 +439,102 @@ export function FacultyDashboard({
     }
   };
 
+  const handleFacultyClubMemberDecision = async (clubId: number, memberId: number, status: 'active' | 'rejected') => {
+    if (isDemoMode) return;
+    const res = await authFetch(`/api/faculty/clubs/${clubId}/members/${memberId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to update club membership request', 'error');
+      return;
+    }
+    toast(`Membership request ${status === 'active' ? 'approved' : 'declined'}.`, 'success');
+    await loadData();
+  };
+
+  const handleFacultyVolAppDecision = async (
+    appId: number,
+    status: 'under_review' | 'shortlisted' | 'selected' | 'rejected',
+  ) => {
+    if (isDemoMode) return;
+    const res = await authFetch(`/api/faculty/volunteers/applications/${appId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status,
+        reviewNotes: approvalNotes[`vol-${appId}`] || '',
+        teamId: volTeamChoice[appId] || undefined,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to review volunteer application', 'error');
+      return;
+    }
+    toast(`Volunteer application marked ${status.replace('_', ' ')}.`, 'success');
+    await loadData();
+  };
+
+  const handleFacultyPromoteLeader = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDemoMode || !leaderForm.teamId || !leaderForm.userId) return;
+    const res = await authFetch(`/api/faculty/volunteer-teams/${leaderForm.teamId}/leaders`, {
+      method: 'POST',
+      body: JSON.stringify({ userId: leaderForm.userId, title: leaderForm.title }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to appoint volunteer leader', 'error');
+      return;
+    }
+    toast('Volunteer Leader appointed!', 'success');
+    setLeaderForm({ teamId: 0, userId: 0, title: 'Volunteer Team Leader' });
+    await loadData();
+  };
+
+  const handleFacultyEventReview = async (
+    eventId: number,
+    decision: 'approve' | 'request_changes' | 'reject',
+  ) => {
+    if (isDemoMode) return;
+    const res = await authFetch(`/api/faculty/events/${eventId}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        decision,
+        reviewNotes: approvalNotes[`ev-${eventId}`] || '',
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to review event', 'error');
+      return;
+    }
+    toast(`Faculty endorsement recorded (${d.event?.status || decision}).`, 'success');
+    await loadData();
+  };
+
+  const handleFacultyProposalReview = async (
+    proposalId: number,
+    status: 'Approved' | 'Changes Requested' | 'Rejected',
+  ) => {
+    if (isDemoMode) return;
+    const res = await authFetch(`/api/faculty/proposals/${proposalId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status,
+        reviewNotes: approvalNotes[`prop-${proposalId}`] || '',
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to update proposal', 'error');
+      return;
+    }
+    toast(`Proposal marked ${status}.`, 'success');
+    await loadData();
+  };
+
   if (loading || !data) {
     return (
       <div className="aurora-glass rounded-2xl p-8 text-center text-sm text-[#CBBCE3]">
@@ -413,15 +555,20 @@ export function FacultyDashboard({
             {section === 'dashboard' && 'Academic Supervision & Mentorship Overview'}
             {section === 'classes' && 'My Classes & Assigned Batches'}
             {section === 'students' && 'College Student Directory'}
+            {section === 'clubs' && 'Advised Clubs & Membership Approvals'}
+            {section === 'volunteers' && 'Volunteer Selection & Leader Appointments'}
+            {section === 'approvals' && 'Faculty Event & Proposal Approvals'}
             {section === 'supervision' && 'Student Project Supervision'}
             {section === 'reviews' && 'Submitted Project Reviews'}
             {section === 'mentorship' && 'Student Mentorship Requests'}
             {section === 'announcements' && 'Academic Notices & Departmental Bulletins'}
             {section === 'events' && 'Assigned Campus Events (Advisory)'}
+            {section === 'attendance' && 'Institutional Attendance Overview'}
+            {section === 'reports' && 'Faculty Approval Trail & Reports'}
             {section === 'performance' && 'Student Innovation & Performance Analytics'}
           </h1>
           <p className="text-xs text-[#CBBCE3] mt-1">
-            Strictly scoped to your verified college. Faculty supervise projects and mentor teams without overriding event or admin permissions.
+            Strictly scoped to your verified college. Faculty advise clubs, endorse events, mentor teams, and supervise student innovation.
           </p>
         </div>
 
@@ -435,12 +582,42 @@ export function FacultyDashboard({
           </button>
           <button
             type="button"
-            onClick={() => navigate('/faculty/supervision')}
+            onClick={() => navigate('/faculty/approvals')}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF7867] to-[#FFB477] text-[#21152F] text-xs font-semibold"
           >
-            <FolderKanban className="w-3.5 h-3.5" /> Supervise Projects
+            <ShieldCheck className="w-3.5 h-3.5" /> Approvals ({data.analytics.pendingApprovalsCount || 0})
           </button>
         </div>
+      </div>
+
+      {/* Sub-Nav */}
+      <div className="flex flex-wrap gap-1.5 p-1 aurora-glass rounded-xl overflow-x-auto">
+        {(
+          [
+            ['/faculty/dashboard', 'Dashboard', 'dashboard'],
+            ['/faculty/approvals', `Approvals (${data.analytics.pendingApprovalsCount || 0})`, 'approvals'],
+            ['/faculty/clubs', `Advised Clubs (${(data.assignedClubs || []).length})`, 'clubs'],
+            ['/faculty/volunteers', 'Volunteers', 'volunteers'],
+            ['/faculty/supervision', 'Supervision', 'supervision'],
+            ['/faculty/mentorship', 'Mentorship', 'mentorship'],
+            ['/faculty/classes', 'Classes', 'classes'],
+            ['/faculty/students', 'Students', 'students'],
+            ['/faculty/attendance', 'Attendance', 'attendance'],
+            ['/faculty/reports', 'Reports', 'reports'],
+            ['/faculty/performance', 'Analytics', 'performance'],
+          ] as [AppRoute, string, string][]
+        ).map(([r, label, sec]) => (
+          <button
+            key={r}
+            type="button"
+            onClick={() => navigate(r)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              section === sec ? 'bg-gradient-to-r from-[#FF7867] to-[#FFB477] text-[#21152F]' : 'text-[#CBBCE3] hover:text-[#F8F3FF]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {!data.college && (
@@ -938,6 +1115,350 @@ export function FacultyDashboard({
                       {item.event.eventDate} · {item.event.venue || item.event.format} · Status: {item.event.status}
                     </p>
                   </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ADVISED CLUBS & MEMBERSHIP APPROVALS */}
+      {section === 'clubs' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#F8F3FF] flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-[#FFB477]" /> Clubs You Advise ({(data.assignedClubs || []).length})
+            </h2>
+            {(data.assignedClubs || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">You have not been assigned as Faculty Advisor to a club yet. Ask your College Admin to assign you under Clubs.</p>
+            ) : (
+              <div className="grid md:grid-cols-2 gap-3">
+                {(data.assignedClubs || []).map((c) => (
+                  <div key={c.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-4 text-xs space-y-1">
+                    <span className="text-[#FF7867] font-semibold">{c.category}</span>
+                    <p className="text-sm font-bold text-[#F8F3FF]">{c.name}</p>
+                    <p className="text-[#CBBCE3]">{c.description}</p>
+                    <p className="text-[#B69CFF] font-mono pt-1">
+                      {c.memberCount} members · {c.pendingCount} pending · {c.activitiesCount} activities
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#F8F3FF]">Pending Club Join Requests ({(data.membershipRequests || []).length})</h2>
+            {(data.membershipRequests || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No pending membership requests in your advised clubs.</p>
+            ) : (
+              (data.membershipRequests || []).map((mr) => (
+                <div key={mr.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-[#F8F3FF]">
+                      {mr.userName} <span className="font-normal text-[#CBBCE3]">({mr.userEmail})</span>
+                    </p>
+                    <p className="text-[#CBBCE3]">
+                      Club: <strong className="text-[#FFB477]">{mr.clubName}</strong> {mr.department ? `· ${mr.department}` : ''}
+                    </p>
+                    {mr.joinMessage && <p className="text-[#F8F3FF] mt-0.5">"{mr.joinMessage}"</p>}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleFacultyClubMemberDecision(mr.clubId, mr.id, 'active')}
+                      className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFacultyClubMemberDecision(mr.clubId, mr.id, 'rejected')}
+                      className="px-3 py-1 rounded-lg bg-[#FF7867]/20 border border-[#FF7867]/35 text-[#FF7867] font-semibold"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* VOLUNTEER SELECTION & LEADERS */}
+      {section === 'volunteers' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#F8F3FF] flex items-center gap-2">
+              <HandHeart className="w-4 h-4 text-[#FF7867]" /> Volunteer Applications ({(data.volunteerApplications || []).length})
+            </h2>
+            {(data.volunteerApplications || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No volunteer applications in your college right now.</p>
+            ) : (
+              (data.volunteerApplications || []).map((app) => {
+                const reviewable = ['applied', 'pending', 'under_review', 'shortlisted'].includes(app.status);
+                return (
+                  <div key={app.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-4 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="font-bold text-[#F8F3FF]">
+                          {app.studentName} <span className="font-normal text-[#CBBCE3]">({app.studentEmail})</span>
+                        </p>
+                        <p className="text-[#CBBCE3]">
+                          {app.eventTitle} · Availability: {app.availability || 'Flexible'}
+                          {app.preferredTeam ? ` · Prefers: ${app.preferredTeam}` : ''}
+                        </p>
+                        {app.motivation && <p className="text-[#F8F3FF] mt-0.5">"{app.motivation}"</p>}
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-lg bg-[#302044] text-[#FFB477] font-semibold capitalize">
+                        {app.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                    {reviewable && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Review note..."
+                          value={approvalNotes[`vol-${app.id}`] ?? ''}
+                          onChange={(e) => setApprovalNotes((p) => ({ ...p, [`vol-${app.id}`]: e.target.value }))}
+                          className={`flex-1 min-w-[180px] text-xs ${INPUT_CLS}`}
+                        />
+                        {(data.volunteerTeams || []).length > 0 && (
+                          <select
+                            value={volTeamChoice[app.id] || 0}
+                            onChange={(e) => setVolTeamChoice((p) => ({ ...p, [app.id]: Number(e.target.value) }))}
+                            className={`text-xs ${INPUT_CLS}`}
+                          >
+                            <option value={0}>Optional team...</option>
+                            {(data.volunteerTeams || []).map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button type="button" onClick={() => handleFacultyVolAppDecision(app.id, 'under_review')} className="px-2.5 py-1.5 rounded-lg border border-[#B69CFF]/30 text-[#B69CFF] font-semibold">
+                          Under Review
+                        </button>
+                        <button type="button" onClick={() => handleFacultyVolAppDecision(app.id, 'shortlisted')} className="px-2.5 py-1.5 rounded-lg bg-[#FFB477]/20 border border-[#FFB477]/35 text-[#FFB477] font-semibold">
+                          Shortlist
+                        </button>
+                        <button type="button" onClick={() => handleFacultyVolAppDecision(app.id, 'selected')} className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold">
+                          Select
+                        </button>
+                        <button type="button" onClick={() => handleFacultyVolAppDecision(app.id, 'rejected')} className="px-2.5 py-1.5 rounded-lg bg-[#FF7867]/20 border border-[#FF7867]/35 text-[#FF7867] font-semibold">
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <form onSubmit={handleFacultyPromoteLeader} className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h3 className="text-sm font-bold text-[#F8F3FF]">Appoint Volunteer Leader</h3>
+            <div className="grid sm:grid-cols-3 gap-3">
+              <select
+                required
+                value={leaderForm.teamId || ''}
+                onChange={(e) => setLeaderForm((p) => ({ ...p, teamId: Number(e.target.value) }))}
+                className={`text-xs ${INPUT_CLS}`}
+              >
+                <option value="">Select volunteer team...</option>
+                {(data.volunteerTeams || []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                required
+                value={leaderForm.userId || ''}
+                onChange={(e) => setLeaderForm((p) => ({ ...p, userId: Number(e.target.value) }))}
+                className={`text-xs ${INPUT_CLS}`}
+              >
+                <option value="">Select college student...</option>
+                {data.students.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.fullName} ({s.email})
+                  </option>
+                ))}
+              </select>
+              <button type="submit" className="h-10 rounded-xl bg-gradient-to-r from-[#B69CFF] to-[#FFB477] text-[#21152F] text-xs font-semibold">
+                Promote to Volunteer Leader
+              </button>
+            </div>
+            {(data.volunteerLeaders || []).length > 0 && (
+              <div className="pt-2 space-y-1.5 text-xs">
+                {(data.volunteerLeaders || []).map((vl) => (
+                  <div key={vl.id} className="flex justify-between text-[#CBBCE3]">
+                    <span>
+                      <strong className="text-[#F8F3FF]">{vl.userName}</strong> · {vl.title}
+                    </span>
+                    <span className="text-[#B69CFF]">{vl.teamName}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+        </div>
+      )}
+
+      {/* EVENT & PROPOSAL APPROVALS */}
+      {section === 'approvals' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#F8F3FF] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#FFB477]" /> College Events Awaiting Faculty Endorsement ({data.collegeEvents.length})
+            </h2>
+            {data.collegeEvents.length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No college events submitted yet.</p>
+            ) : (
+              data.collegeEvents.map((ev) => (
+                <div key={ev.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-4 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[#FF7867] font-semibold">
+                        {ev.category} · {ev.eventDate} {ev.clubName ? `· ${ev.clubName}` : ''}
+                      </span>
+                      <p className="text-sm font-bold text-[#F8F3FF]">{ev.title}</p>
+                      <p className="text-[#CBBCE3]">{ev.description}</p>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-lg bg-[#302044] text-[#B69CFF] font-semibold">{ev.status}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Faculty review / endorsement notes..."
+                      value={approvalNotes[`ev-${ev.id}`] ?? ''}
+                      onChange={(e) => setApprovalNotes((p) => ({ ...p, [`ev-${ev.id}`]: e.target.value }))}
+                      className={`flex-1 min-w-[200px] text-xs ${INPUT_CLS}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleFacultyEventReview(ev.id, 'approve')}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
+                    >
+                      Faculty Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFacultyEventReview(ev.id, 'request_changes')}
+                      className="px-3 py-1.5 rounded-lg bg-[#FFB477]/20 border border-[#FFB477]/35 text-[#FFB477] font-semibold"
+                    >
+                      Request Changes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFacultyEventReview(ev.id, 'reject')}
+                      className="px-3 py-1.5 rounded-lg bg-[#FF7867]/20 border border-[#FF7867]/35 text-[#FF7867] font-semibold"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#F8F3FF]">Student Event Proposals ({(data.proposals || []).length})</h2>
+            {(data.proposals || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No student proposals submitted yet.</p>
+            ) : (
+              (data.proposals || []).map((pr) => (
+                <div key={pr.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-4 space-y-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-sm text-[#F8F3FF]">{pr.title}</p>
+                      <p className="text-[#CBBCE3]">
+                        {pr.proposerName} ({pr.proposerEmail}) · {pr.category} · {pr.proposedDate}
+                      </p>
+                    </div>
+                    <span className="text-[#FFB477] font-semibold">{pr.status}</span>
+                  </div>
+                  <p className="text-[#CBBCE3]">{pr.description}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Faculty feedback for student..."
+                      value={approvalNotes[`prop-${pr.id}`] ?? pr.reviewNotes ?? ''}
+                      onChange={(e) => setApprovalNotes((p) => ({ ...p, [`prop-${pr.id}`]: e.target.value }))}
+                      className={`flex-1 min-w-[200px] text-xs ${INPUT_CLS}`}
+                    />
+                    <button type="button" onClick={() => handleFacultyProposalReview(pr.id, 'Approved')} className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold">
+                      Approve
+                    </button>
+                    <button type="button" onClick={() => handleFacultyProposalReview(pr.id, 'Changes Requested')} className="px-3 py-1.5 rounded-lg border border-[#FFB477]/35 text-[#FFB477] font-semibold">
+                      Request Changes
+                    </button>
+                    <button type="button" onClick={() => handleFacultyProposalReview(pr.id, 'Rejected')} className="px-3 py-1.5 rounded-lg border border-[#FF7867]/35 text-[#FF7867] font-semibold">
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ATTENDANCE SUMMARY */}
+      {section === 'attendance' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { label: 'Event Check-Ins', val: data.attendanceSummary?.eventPresentCount || 0 },
+              { label: 'Verified Volunteer Shifts', val: data.attendanceSummary?.volunteerVerifiedCount || 0 },
+              { label: 'Club Activity Attendance', val: data.attendanceSummary?.clubActivityPresentCount || 0 },
+              { label: 'Scheduled Club Activities', val: data.attendanceSummary?.clubActivitiesCount || 0 },
+            ].map((k) => (
+              <div key={k.label} className="rounded-2xl aurora-glass p-4">
+                <p className="text-xs text-[#CBBCE3]">{k.label}</p>
+                <p className="text-2xl font-bold text-[#B69CFF] font-mono mt-1 tabular-nums">{k.val}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* FACULTY REPORTS & APPROVAL LOGS */}
+      {section === 'reports' && (
+        <div className="space-y-5">
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#F8F3FF]">Event Approval Decision Trail ({(data.eventApprovals || []).length})</h2>
+            {(data.eventApprovals || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No event approval decisions recorded yet.</p>
+            ) : (
+              (data.eventApprovals || []).map((ap) => (
+                <div key={ap.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3 text-xs flex flex-wrap justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-[#FFB477] uppercase">{ap.stage}</span>
+                    <span className="mx-2 text-[#CBBCE3]">·</span>
+                    <span className="font-bold text-[#F8F3FF] capitalize">{ap.decision.replace('_', ' ')}</span>
+                    <span className="ml-2 text-[#CBBCE3]">by {ap.reviewerName} (Event #{ap.eventId})</span>
+                    {ap.comments && <p className="text-[#CBBCE3] mt-0.5">{ap.comments}</p>}
+                  </div>
+                  <span className="font-mono text-[#CBBCE3]">{ap.createdAt.slice(0, 10)}</span>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#F8F3FF]">College Moderation / Issue Reports ({(data.reports || []).length})</h2>
+            {(data.reports || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No issue reports filed for your college.</p>
+            ) : (
+              (data.reports || []).map((rep) => (
+                <div key={rep.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3 text-xs flex justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-[#F8F3FF]">{rep.targetType} #{rep.targetId}</p>
+                    <p className="text-[#CBBCE3]">{rep.reason} · Reported by {rep.reporterName}</p>
+                  </div>
+                  <span className="capitalize font-semibold text-[#FFB477]">{rep.status}</span>
                 </div>
               ))
             )}

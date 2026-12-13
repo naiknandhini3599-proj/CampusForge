@@ -7,15 +7,30 @@ import {
   certificates,
   certificateTemplates,
   certificateVerificationRecords,
+  clubActivityAttendance,
+  clubCoordinators,
+  clubMembers,
+  clubs,
+  colleges,
   eventAttendance,
   eventRegistrations,
   events,
   profiles,
+  roleAssignments,
   uploadedFiles,
   volunteerAssignments,
   volunteerAttendance,
+  volunteerLeaders,
   volunteerTasks,
 } from '../db/schema.ts';
+
+export type CertificateCategory =
+  | 'participant'
+  | 'volunteer'
+  | 'club_member'
+  | 'leadership'
+  | 'winner'
+  | 'coordinator';
 
 export function generateCertificateCode(): string {
   const year = new Date().getFullYear();
@@ -122,11 +137,15 @@ export async function buildCertificatePdfBuffer(params: {
     params.titleText ||
     (params.certificateType === 'volunteer'
       ? 'Certificate of Volunteer Service'
-      : params.certificateType === 'winner'
-        ? 'Certificate of Excellence'
-        : params.certificateType === 'coordinator'
+      : params.certificateType === 'club_member'
+        ? 'Certificate of Club Membership'
+        : params.certificateType === 'leadership'
           ? 'Certificate of Leadership'
-          : 'Certificate of Participation');
+          : params.certificateType === 'winner'
+            ? 'Certificate of Excellence'
+            : params.certificateType === 'coordinator'
+              ? 'Certificate of Coordination'
+              : 'Certificate of Participation');
 
   page.drawText(heading, {
     x: 60,
@@ -230,11 +249,120 @@ export async function buildCertificatePdfBuffer(params: {
 }
 
 export async function checkCertificateEligibility(params: {
-  eventId: number;
+  eventId?: number | null;
+  clubId?: number | null;
   recipientUserId: number;
-  certificateType: 'participant' | 'volunteer' | 'winner' | 'coordinator';
+  certificateType: CertificateCategory;
 }): Promise<{ eligible: boolean; reason?: string; defaultRoleLabel: string }> {
-  const { eventId, recipientUserId, certificateType } = params;
+  const { eventId, clubId, recipientUserId, certificateType } = params;
+
+  if (certificateType === 'club_member') {
+    if (!clubId) {
+      return {
+        eligible: false,
+        reason: 'A club must be specified for a Club Member contribution certificate.',
+        defaultRoleLabel: 'Active Club Member',
+      };
+    }
+    const [memRows, actAttRows] = await Promise.all([
+      db
+        .select()
+        .from(clubMembers)
+        .where(and(eq(clubMembers.clubId, clubId), eq(clubMembers.userId, recipientUserId)))
+        .limit(1),
+      db
+        .select()
+        .from(clubActivityAttendance)
+        .where(and(eq(clubActivityAttendance.clubId, clubId), eq(clubActivityAttendance.userId, recipientUserId))),
+    ]);
+
+    if (!memRows[0] || memRows[0].status !== 'active') {
+      return {
+        eligible: false,
+        reason: 'Student must be an active member of the selected club.',
+        defaultRoleLabel: 'Active Club Member',
+      };
+    }
+    const presentCount = actAttRows.filter((a) => a.status === 'present').length;
+    if (actAttRows.length > 0 && presentCount === 0) {
+      return {
+        eligible: false,
+        reason: 'Member has no verified club activity attendance on record.',
+        defaultRoleLabel: 'Active Club Member',
+      };
+    }
+    return {
+      eligible: true,
+      defaultRoleLabel: memRows[0].role === 'coordinator' ? 'Club Coordinator' : 'Active Club Member',
+    };
+  }
+
+  if (certificateType === 'leadership') {
+    const [leaderRows, assignRows, coordRows, clubRows, raRows] = await Promise.all([
+      db
+        .select()
+        .from(volunteerLeaders)
+        .where(and(eq(volunteerLeaders.userId, recipientUserId), eq(volunteerLeaders.status, 'active'))),
+      eventId
+        ? db
+            .select()
+            .from(volunteerAssignments)
+            .where(and(eq(volunteerAssignments.eventId, eventId), eq(volunteerAssignments.userId, recipientUserId)))
+        : db.select().from(volunteerAssignments).where(eq(volunteerAssignments.userId, recipientUserId)),
+      db
+        .select()
+        .from(clubCoordinators)
+        .where(and(eq(clubCoordinators.userId, recipientUserId), eq(clubCoordinators.status, 'active'))),
+      db.select().from(clubs).where(eq(clubs.coordinatorId, recipientUserId)),
+      db
+        .select()
+        .from(roleAssignments)
+        .where(and(eq(roleAssignments.userId, recipientUserId), eq(roleAssignments.status, 'active'))),
+    ]);
+
+    const hasLeaderEvent = eventId
+      ? leaderRows.some((l) => l.eventId === eventId) || assignRows.some((a) => a.isTeamLeader && a.eventId === eventId)
+      : false;
+    const hasLeaderClub = clubId
+      ? leaderRows.some((l) => l.clubId === clubId) ||
+        coordRows.some((c) => c.clubId === clubId) ||
+        clubRows.some((c) => c.id === clubId)
+      : false;
+    const hasAnyLeadershipRole =
+      leaderRows.length > 0 ||
+      coordRows.length > 0 ||
+      clubRows.length > 0 ||
+      assignRows.some((a) => a.isTeamLeader) ||
+      raRows.some((r) => r.role === 'volunteer_leader' || r.role === 'club_coordinator');
+
+    if ((eventId || clubId) && !hasLeaderEvent && !hasLeaderClub && !hasAnyLeadershipRole) {
+      return {
+        eligible: false,
+        reason: 'Recipient must hold a verified Volunteer Leader or Club Coordinator leadership record.',
+        defaultRoleLabel: 'Team / Club Leader',
+      };
+    }
+    if (!hasAnyLeadershipRole) {
+      return {
+        eligible: false,
+        reason: 'Recipient does not have an active Volunteer Leader or Club Coordinator leadership record.',
+        defaultRoleLabel: 'Team / Club Leader',
+      };
+    }
+
+    return {
+      eligible: true,
+      defaultRoleLabel: coordRows.length > 0 || clubRows.length > 0 ? 'Club Coordinator & Leader' : 'Volunteer Team Leader',
+    };
+  }
+
+  if (!eventId) {
+    return {
+      eligible: false,
+      reason: 'An event is required for Participant, Volunteer, Winner, or Coordinator certificates.',
+      defaultRoleLabel: 'Participant',
+    };
+  }
 
   if (certificateType === 'volunteer') {
     const assignments = await db
@@ -320,22 +448,40 @@ export async function checkCertificateEligibility(params: {
 }
 
 export async function issueVerifiedCertificate(params: {
-  eventId: number;
+  eventId?: number | null;
+  clubId?: number | null;
   recipientUserId: number;
-  certificateType: 'participant' | 'volunteer' | 'winner' | 'coordinator';
+  certificateType: CertificateCategory;
   roleOrAchievement?: string;
+  titleOverride?: string;
   templateId?: number | null;
   issuedBy: number;
   issuerName: string;
   baseAppUrl: string;
+  correctedFromId?: number | null;
+  correctionReason?: string;
 }) {
-  const eventRows = await db.select().from(events).where(eq(events.id, params.eventId)).limit(1);
-  const event = eventRows[0];
-  if (!event) {
-    throw new Error('Event not found');
+  let event: typeof events.$inferSelect | null = null;
+  if (params.eventId) {
+    const eventRows = await db.select().from(events).where(eq(events.id, params.eventId)).limit(1);
+    event = eventRows[0] || null;
+    if (!event) {
+      throw new Error('Event not found');
+    }
+    if (!event.certificateEnabled) {
+      throw new Error('Certificates are not enabled for this event.');
+    }
   }
-  if (!event.certificateEnabled) {
-    throw new Error('Certificates are not enabled for this event.');
+
+  let club: typeof clubs.$inferSelect | null = null;
+  const targetClubId = params.clubId ?? event?.clubId ?? null;
+  if (targetClubId) {
+    const clubRows = await db.select().from(clubs).where(eq(clubs.id, targetClubId)).limit(1);
+    club = clubRows[0] || null;
+  }
+
+  if (!event && !club) {
+    throw new Error('Either an event or a club is required to issue a verified certificate.');
   }
 
   const recipientRows = await db.select().from(profiles).where(eq(profiles.id, params.recipientUserId)).limit(1);
@@ -344,25 +490,42 @@ export async function issueVerifiedCertificate(params: {
     throw new Error('Recipient student profile not found');
   }
 
-  // Prevent duplicate active certificate of same type for same user & event
-  const existing = await db
-    .select()
-    .from(certificates)
-    .where(
-      and(
-        eq(certificates.eventId, params.eventId),
-        eq(certificates.recipientUserId, params.recipientUserId),
-        eq(certificates.certificateType, params.certificateType),
-        eq(certificates.status, 'valid'),
-      ),
-    )
-    .limit(1);
-  if (existing.length > 0) {
-    throw new Error(`An active ${params.certificateType} certificate already exists for ${recipient.fullName}.`);
+  // Prevent duplicate active certificate of same type for same user & event/club (unless replacing a corrected cert)
+  if (!params.correctedFromId) {
+    const duplicateQuery = event
+      ? db
+          .select()
+          .from(certificates)
+          .where(
+            and(
+              eq(certificates.eventId, event.id),
+              eq(certificates.recipientUserId, params.recipientUserId),
+              eq(certificates.certificateType, params.certificateType),
+              eq(certificates.status, 'valid'),
+            ),
+          )
+          .limit(1)
+      : db
+          .select()
+          .from(certificates)
+          .where(
+            and(
+              eq(certificates.clubId, club!.id),
+              eq(certificates.recipientUserId, params.recipientUserId),
+              eq(certificates.certificateType, params.certificateType),
+              eq(certificates.status, 'valid'),
+            ),
+          )
+          .limit(1);
+    const existing = await duplicateQuery;
+    if (existing.length > 0) {
+      throw new Error(`An active ${params.certificateType.replace('_', ' ')} certificate already exists for ${recipient.fullName}.`);
+    }
   }
 
   const eligibility = await checkCertificateEligibility({
-    eventId: params.eventId,
+    eventId: event?.id ?? null,
+    clubId: club?.id ?? null,
     recipientUserId: params.recipientUserId,
     certificateType: params.certificateType,
   });
@@ -371,7 +534,7 @@ export async function issueVerifiedCertificate(params: {
   }
 
   let template: typeof certificateTemplates.$inferSelect | undefined;
-  const targetTemplateId = params.templateId ?? event.certificateTemplateId;
+  const targetTemplateId = params.templateId ?? event?.certificateTemplateId ?? null;
   if (targetTemplateId) {
     const tRows = await db
       .select()
@@ -381,22 +544,34 @@ export async function issueVerifiedCertificate(params: {
     template = tRows[0];
   }
 
+  const targetCollegeId = event?.collegeId ?? club?.collegeId ?? recipient.collegeId ?? null;
+  let collegeName = recipient.collegeName || event?.organizer || 'Verified CampusForge Institution';
+  if (targetCollegeId) {
+    const colRows = await db.select().from(colleges).where(eq(colleges.id, targetCollegeId)).limit(1);
+    if (colRows[0]?.name) {
+      collegeName = colRows[0].name;
+    }
+  }
+
   const certificateCode = generateCertificateCode();
   const issueDate = new Date().toISOString().slice(0, 10);
   const verificationUrl = `${params.baseAppUrl.replace(/\/$/, '')}/verify?code=${encodeURIComponent(certificateCode)}`;
   const roleOrAchievement = params.roleOrAchievement?.trim() || eligibility.defaultRoleLabel;
-  const collegeName = recipient.collegeName || event.organizer || 'Verified CampusForge Institution';
+  const displayTitle =
+    params.titleOverride?.trim() ||
+    event?.title ||
+    (club ? `${club.name} — ${params.certificateType === 'leadership' ? 'Leadership Tenure' : 'Club Contribution'}` : 'CampusForge Credential');
 
   const pdfBytes = await buildCertificatePdfBuffer({
     certificateCode,
     recipientName: recipient.fullName,
     collegeName,
-    eventTitle: event.title,
+    eventTitle: displayTitle,
     certificateType: params.certificateType,
     roleOrAchievement,
     issueDate,
     issuerName: template?.issuerName || params.issuerName,
-    issuerTitle: template?.issuerTitle || 'Verified Event Organizer',
+    issuerTitle: template?.issuerTitle || (club && !event ? 'Verified Club Coordinator & College' : 'Verified Event Organizer'),
     verificationUrl,
     titleText: template?.titleText,
     subtitleText: template?.subtitleText,
@@ -407,7 +582,7 @@ export async function issueVerifiedCertificate(params: {
     .insert(uploadedFiles)
     .values({
       uploaderId: params.issuedBy,
-      collegeId: event.collegeId,
+      collegeId: targetCollegeId,
       visibility: 'certificate',
       originalName: `${certificateCode}.pdf`,
       mimeType: 'application/pdf',
@@ -424,11 +599,11 @@ export async function issueVerifiedCertificate(params: {
       recipientUserId: recipient.id,
       recipientName: recipient.fullName,
       recipientEmail: recipient.email,
-      collegeId: event.collegeId,
+      collegeId: targetCollegeId,
       collegeName,
-      eventId: event.id,
-      eventTitle: event.title,
-      clubId: event.clubId,
+      eventId: event?.id ?? null,
+      eventTitle: displayTitle,
+      clubId: club?.id ?? null,
       templateId: template?.id ?? null,
       certificateType: params.certificateType,
       roleOrAchievement,
@@ -436,6 +611,8 @@ export async function issueVerifiedCertificate(params: {
       issuedBy: params.issuedBy,
       issuerName: template?.issuerName || params.issuerName,
       status: 'valid',
+      correctionReason: params.correctionReason?.trim() || '',
+      correctedFromId: params.correctedFromId ?? null,
       pdfFileId: pdfFile.id,
     })
     .returning();

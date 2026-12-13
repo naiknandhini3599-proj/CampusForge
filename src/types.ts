@@ -23,26 +23,75 @@ export type AppRoute =
   | '/student/registrations'
   | '/student/competitions'
   | '/student/volunteer-opportunities'
+  | '/student/volunteer-applications'
   | '/student/volunteering'
   | '/student/clubs'
+  | '/student/join-club'
   | '/student/proposals'
   | '/student/ideaforge'
   | '/student/projects'
   | '/student/teamup'
   | '/student/showcase'
   | '/student/studyhub'
+  | '/student/activities'
   | '/student/certificates'
   | '/student/saved'
   | '/student/role-requests'
   | '/student/notifications'
   | '/student/profile'
   | '/student/settings'
+  // Club Member Workspace
+  | '/club-member/dashboard'
+  | '/club-member/my-clubs'
+  | '/club-member/activities'
+  | '/club-member/announcements'
+  | '/club-member/events'
+  | '/club-member/certificates'
+  | '/club-member/notifications'
+  | '/club-member/profile'
+  | '/club-member/settings'
+  // Volunteer Workspace
+  | '/volunteer/dashboard'
+  | '/volunteer/assigned-events'
+  | '/volunteer/teams'
+  | '/volunteer/tasks'
+  | '/volunteer/schedules'
+  | '/volunteer/attendance'
+  | '/volunteer/availability'
+  | '/volunteer/club-volunteering'
+  | '/volunteer/applications'
+  | '/volunteer/certificates'
+  | '/volunteer/announcements'
+  | '/volunteer/notifications'
+  | '/volunteer/profile'
+  | '/volunteer/settings'
+  | '/volunteer/help'
+  // Volunteer Leader Workspace
+  | '/volunteer-leader/dashboard'
+  | '/volunteer-leader/team'
+  | '/volunteer-leader/members'
+  | '/volunteer-leader/tasks'
+  | '/volunteer-leader/schedules'
+  | '/volunteer-leader/checklists'
+  | '/volunteer-leader/attendance'
+  | '/volunteer-leader/issues'
+  | '/volunteer-leader/reports'
+  | '/volunteer-leader/announcements'
+  | '/volunteer-leader/notifications'
+  | '/volunteer-leader/profile'
+  | '/volunteer-leader/settings'
+  | '/volunteer-leader/help'
   // Faculty Workspace
   | '/faculty/dashboard'
   | '/faculty/classes'
   | '/faculty/students'
   | '/faculty/supervision'
   | '/faculty/reviews'
+  | '/faculty/clubs'
+  | '/faculty/volunteers'
+  | '/faculty/approvals'
+  | '/faculty/attendance'
+  | '/faculty/reports'
   | '/faculty/announcements'
   | '/faculty/mentorship'
   | '/faculty/events'
@@ -60,6 +109,7 @@ export type AppRoute =
   | '/organizer/participants'
   | '/organizer/attendance'
   | '/organizer/volunteers'
+  | '/organizer/team-allocation'
   | '/organizer/certificates'
   | '/organizer/announcements'
   | '/organizer/analytics'
@@ -73,6 +123,8 @@ export type AppRoute =
   | '/club/profile'
   | '/club/members'
   | '/club/requests'
+  | '/club/activities'
+  | '/club/attendance'
   | '/club/events/create'
   | '/club/events'
   | '/club/announcements'
@@ -96,6 +148,7 @@ export type AppRoute =
   | '/college-admin/clubs'
   | '/college-admin/events'
   | '/college-admin/approvals'
+  | '/college-admin/policies'
   | '/college-admin/announcements'
   | '/college-admin/reports'
   | '/college-admin/analytics'
@@ -123,9 +176,12 @@ export type AppRoute =
 
 export type UserRole =
   | 'student'
+  | 'club_member'
+  | 'volunteer'
+  | 'volunteer_leader'
+  | 'club_coordinator'
   | 'faculty'
   | 'college_organizer'
-  | 'club_coordinator'
   | 'college_admin'
   | 'platform_admin';
 
@@ -148,6 +204,8 @@ export interface UserProfile {
   role: UserRole;
   authorizedRoles?: UserRole[];
   assignedClubIds?: number[];
+  advisedClubIds?: number[];
+  assignedTeamIds?: number[];
   organizerPermissions?: OrganizerPermissionsInfo | null;
   accountStatus?: string;
   collegeId?: number | null;
@@ -315,6 +373,30 @@ export interface VolunteerOpportunity {
   approvedCount?: number;
 }
 
+export interface VolunteerApplicationItem {
+  id: number;
+  opportunityId: number;
+  eventId?: number | null;
+  userId: number;
+  motivation: string;
+  skillsSummary: string;
+  availability: string;
+  preferredTeam?: string;
+  experience?: string;
+  additionalInfo?: string;
+  teamId?: number | null;
+  status: 'applied' | 'under_review' | 'shortlisted' | 'selected' | 'approved' | 'rejected' | 'withdrawn';
+  statusHistory?: { status: string; actorId?: number; note?: string; at: string }[];
+  reviewNotes?: string;
+  opportunityTitle?: string;
+  roleName?: string;
+  eventTitle?: string;
+  clubId?: number | null;
+  studentName?: string;
+  studentEmail?: string;
+  createdAt: string;
+}
+
 export interface CertificateItem {
   id: number;
   certificateCode: string;
@@ -323,13 +405,16 @@ export interface CertificateItem {
   collegeId?: number | null;
   collegeName: string;
   eventId?: number | null;
+  clubId?: number | null;
   eventTitle: string;
-  certificateType: 'participant' | 'volunteer' | 'winner' | 'coordinator';
+  certificateType: 'participant' | 'volunteer' | 'club_member' | 'leadership' | 'winner' | 'coordinator';
   roleOrAchievement: string;
   issueDate: string;
   issuerName: string;
   status: 'valid' | 'revoked';
   revocationReason?: string;
+  correctionReason?: string;
+  correctedFromId?: number | null;
   createdAt: string;
 }
 
@@ -532,6 +617,80 @@ export interface FacultyMentorshipItem {
   message: string;
   status: 'pending' | 'accepted' | 'declined' | 'completed';
   responseNotes: string;
+  createdAt: string;
+}
+
+export interface CollegePolicyConfig {
+  approvalPolicy: {
+    workflowType: 'standard' | 'faculty_then_admin' | 'coordinator_then_faculty_admin' | 'direct_admin';
+    requireFacultyAdvisorForClubs: boolean;
+    requireFacultyApprovalForClubEvents: boolean;
+    allowOrganizerDirectPublish: boolean;
+    allowCoordinatorVolunteerSelection: boolean;
+  };
+  clubHierarchyPolicy: {
+    allowClubMemberJoinAutoApprove: boolean;
+    allowCoordinatorPromoteVolunteerLeader: boolean;
+    requireFacultyForVolunteerLeader: boolean;
+  };
+}
+
+export interface VolunteerTeamItem {
+  id: number;
+  collegeId?: number | null;
+  eventId?: number | null;
+  clubId?: number | null;
+  name: string;
+  description: string;
+  locationArea: string;
+  maxMembers: number;
+  memberCount?: number;
+  leaders?: { userId: number; userName: string; title: string }[];
+  createdAt: string;
+}
+
+export interface ClubActivityItem {
+  id: number;
+  clubId: number;
+  clubName?: string;
+  collegeId?: number | null;
+  title: string;
+  description: string;
+  activityType: string;
+  activityDate: string;
+  startTime: string;
+  endTime: string;
+  venue: string;
+  status: string;
+  presentCount?: number;
+  totalMarked?: number;
+  myAttendanceStatus?: string | null;
+}
+
+export interface EventApprovalItem {
+  id: number;
+  eventId: number;
+  reviewerId?: number | null;
+  reviewerName?: string;
+  reviewerRole: string;
+  stage: string;
+  decision: string;
+  comments: string;
+  createdAt: string;
+}
+
+export interface AttendanceAuditItem {
+  id: number;
+  attendanceType: string;
+  attendanceRecordId: number;
+  targetUserId?: number | null;
+  targetUserName?: string;
+  editorName?: string;
+  previousStatus: string;
+  newStatus: string;
+  previousHours?: number | null;
+  newHours?: number | null;
+  reason: string;
   createdAt: string;
 }
 

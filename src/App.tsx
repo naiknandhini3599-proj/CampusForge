@@ -33,6 +33,10 @@ import { CollegeAdminDashboard, type CollegeAdminSection } from './components/Co
 import { AdminDashboard, type PlatformAdminSection } from './components/AdminDashboard';
 import { FacultyDashboard } from './components/FacultyDashboard';
 import { RoleRequestCenter } from './components/RoleRequestCenter';
+import { ClubMemberDashboard, type ClubMemberSection } from './components/ClubMemberDashboard';
+import { VolunteerWorkspaceDashboard, type VolunteerWorkspaceSection } from './components/VolunteerWorkspaceDashboard';
+import { VolunteerLeaderDashboard, type VolunteerLeaderSection } from './components/VolunteerLeaderDashboard';
+import { StudentActivitiesView } from './components/StudentActivitiesView';
 import { CampusForgeMark } from './components/CampusForgeLogo';
 import { AuroraBackground } from './components/AuroraBackground';
 
@@ -57,6 +61,7 @@ const ORGANIZER_ROUTE_SECTIONS: Partial<Record<AppRoute, OrganizerSection>> = {
   '/organizer/participants': 'participants',
   '/organizer/attendance': 'attendance',
   '/organizer/volunteers': 'volunteers',
+  '/organizer/team-allocation': 'team-allocation',
   '/organizer/certificates': 'certificates',
   '/organizer/announcements': 'announcements',
   '/organizer/analytics': 'analytics',
@@ -71,6 +76,8 @@ const CLUB_ROUTE_SECTIONS: Partial<Record<AppRoute, ClubSection>> = {
   '/club/requests': 'requests',
   '/club/events/create': 'create',
   '/club/events': 'events',
+  '/club/activities': 'activities',
+  '/club/attendance': 'attendance',
   '/club/announcements': 'announcements',
   '/club/volunteers': 'volunteers',
   '/club/records': 'records',
@@ -83,11 +90,16 @@ const FACULTY_ROUTE_SECTIONS: Partial<
     | 'dashboard'
     | 'classes'
     | 'students'
+    | 'clubs'
+    | 'volunteers'
+    | 'approvals'
     | 'supervision'
     | 'reviews'
     | 'mentorship'
     | 'announcements'
     | 'events'
+    | 'attendance'
+    | 'reports'
     | 'performance'
     | 'notifications'
     | 'profile'
@@ -97,15 +109,58 @@ const FACULTY_ROUTE_SECTIONS: Partial<
   '/faculty/dashboard': 'dashboard',
   '/faculty/classes': 'classes',
   '/faculty/students': 'students',
+  '/faculty/clubs': 'clubs',
+  '/faculty/volunteers': 'volunteers',
+  '/faculty/approvals': 'approvals',
   '/faculty/supervision': 'supervision',
   '/faculty/reviews': 'reviews',
   '/faculty/mentorship': 'mentorship',
   '/faculty/announcements': 'announcements',
   '/faculty/events': 'events',
+  '/faculty/attendance': 'attendance',
+  '/faculty/reports': 'reports',
   '/faculty/performance': 'performance',
   '/faculty/notifications': 'notifications',
   '/faculty/profile': 'profile',
   '/faculty/settings': 'settings',
+};
+
+const CLUB_MEMBER_ROUTE_SECTIONS: Partial<Record<AppRoute, ClubMemberSection>> = {
+  '/club-member/dashboard': 'dashboard',
+  '/club-member/my-clubs': 'my-clubs',
+  '/club-member/activities': 'activities',
+  '/club-member/announcements': 'announcements',
+  '/club-member/events': 'events',
+  '/club-member/certificates': 'certificates',
+};
+
+const VOLUNTEER_ROUTE_SECTIONS: Partial<Record<AppRoute, VolunteerWorkspaceSection>> = {
+  '/volunteer/dashboard': 'dashboard',
+  '/volunteer/assigned-events': 'assigned-events',
+  '/volunteer/teams': 'teams',
+  '/volunteer/tasks': 'tasks',
+  '/volunteer/schedules': 'schedules',
+  '/volunteer/attendance': 'attendance',
+  '/volunteer/availability': 'availability',
+  '/volunteer/club-volunteering': 'club-volunteering',
+  '/volunteer/applications': 'applications',
+  '/volunteer/certificates': 'certificates',
+  '/volunteer/announcements': 'announcements',
+  '/volunteer/help': 'help',
+};
+
+const VOLUNTEER_LEADER_ROUTE_SECTIONS: Partial<Record<AppRoute, VolunteerLeaderSection>> = {
+  '/volunteer-leader/dashboard': 'dashboard',
+  '/volunteer-leader/team': 'team',
+  '/volunteer-leader/members': 'members',
+  '/volunteer-leader/tasks': 'tasks',
+  '/volunteer-leader/schedules': 'schedules',
+  '/volunteer-leader/checklists': 'checklists',
+  '/volunteer-leader/attendance': 'attendance',
+  '/volunteer-leader/issues': 'issues',
+  '/volunteer-leader/reports': 'reports',
+  '/volunteer-leader/announcements': 'announcements',
+  '/volunteer-leader/help': 'help',
 };
 
 const COLLEGE_ADMIN_ROUTE_SECTIONS: Partial<Record<AppRoute, CollegeAdminSection>> = {
@@ -122,6 +177,7 @@ const COLLEGE_ADMIN_ROUTE_SECTIONS: Partial<Record<AppRoute, CollegeAdminSection
   '/college-admin/clubs': 'clubs',
   '/college-admin/events': 'events',
   '/college-admin/approvals': 'approvals',
+  '/college-admin/policies': 'policies',
   '/college-admin/announcements': 'announcements',
   '/college-admin/reports': 'reports',
   '/college-admin/analytics': 'analytics',
@@ -316,6 +372,9 @@ function CampusForgeRouter() {
     requiredRoleForRoute !== activeRole &&
     effectiveAuthorizedRoles.includes(requiredRoleForRoute as UserRole);
 
+  const clubMemberSection = CLUB_MEMBER_ROUTE_SECTIONS[resolvedRoute];
+  const volunteerSection = VOLUNTEER_ROUTE_SECTIONS[resolvedRoute];
+  const volunteerLeaderSection = VOLUNTEER_LEADER_ROUTE_SECTIONS[resolvedRoute];
   const facultySection = FACULTY_ROUTE_SECTIONS[resolvedRoute];
   const organizerSection = ORGANIZER_ROUTE_SECTIONS[resolvedRoute];
   const clubSection = CLUB_ROUTE_SECTIONS[resolvedRoute];
@@ -324,6 +383,9 @@ function CampusForgeRouter() {
 
   const isNotificationsRoute =
     resolvedRoute === '/student/notifications' ||
+    resolvedRoute === '/club-member/notifications' ||
+    resolvedRoute === '/volunteer/notifications' ||
+    resolvedRoute === '/volunteer-leader/notifications' ||
     resolvedRoute === '/organizer/notifications' ||
     resolvedRoute === '/club/notifications' ||
     resolvedRoute === '/college-admin/notifications' ||
@@ -332,6 +394,12 @@ function CampusForgeRouter() {
   const isProfileOrSettingsRoute =
     resolvedRoute === '/student/profile' ||
     resolvedRoute === '/student/settings' ||
+    resolvedRoute === '/club-member/profile' ||
+    resolvedRoute === '/club-member/settings' ||
+    resolvedRoute === '/volunteer/profile' ||
+    resolvedRoute === '/volunteer/settings' ||
+    resolvedRoute === '/volunteer-leader/profile' ||
+    resolvedRoute === '/volunteer-leader/settings' ||
     resolvedRoute === '/organizer/profile' ||
     resolvedRoute === '/organizer/settings' ||
     resolvedRoute === '/club/user-profile' ||
@@ -387,10 +455,15 @@ function CampusForgeRouter() {
             {resolvedRoute === '/student/registrations' && <CampusConnect initialTab="registered" />}
             {resolvedRoute === '/student/competitions' && <CampusConnect initialTab="competitions" />}
             {resolvedRoute === '/student/clubs' && <CampusConnect initialTab="clubs" />}
+            {resolvedRoute === '/student/join-club' && <CampusConnect initialTab="join-club" />}
             {resolvedRoute === '/student/proposals' && <CampusConnect initialTab="proposals" />}
             {resolvedRoute === '/student/saved' && <CampusConnect initialTab="saved" />}
+            {resolvedRoute === '/student/activities' && <StudentActivitiesView navigate={navigate} />}
             {resolvedRoute === '/student/volunteer-opportunities' && (
               <VolunteerDashboard navigate={navigate} initialTab="opportunities" />
+            )}
+            {resolvedRoute === '/student/volunteer-applications' && (
+              <VolunteerDashboard navigate={navigate} initialTab="applications" />
             )}
             {resolvedRoute === '/student/volunteering' && (
               <VolunteerDashboard navigate={navigate} initialTab="assignments" />
@@ -404,8 +477,16 @@ function CampusForgeRouter() {
             {resolvedRoute === '/student/role-requests' && <RoleRequestCenter />}
 
             {isNotificationsRoute && <NotificationsView navigate={navigate} />}
-            {isProfileOrSettingsRoute && <ProfileSettingsView navigate={navigate} />}
+            {isProfileOrSettingsRoute && (
+              <ProfileSettingsView
+                initialTab={resolvedRoute.endsWith('/settings') ? 'settings' : 'profile'}
+                navigate={navigate}
+              />
+            )}
 
+            {clubMemberSection && <ClubMemberDashboard section={clubMemberSection} navigate={navigate} />}
+            {volunteerSection && <VolunteerWorkspaceDashboard section={volunteerSection} navigate={navigate} />}
+            {volunteerLeaderSection && <VolunteerLeaderDashboard section={volunteerLeaderSection} navigate={navigate} />}
             {facultySection && <FacultyDashboard section={facultySection} navigate={navigate} />}
             {organizerSection && <OrganizerDashboard section={organizerSection} navigate={navigate} />}
             {clubSection && <ClubCoordinatorDashboard section={clubSection} navigate={navigate} />}

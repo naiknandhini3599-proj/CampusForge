@@ -3,12 +3,16 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   announcements,
+  attendanceAuditLogs,
   auditLogs,
+  clubActivityAttendance,
+  clubFacultyAssignments,
   clubMembers,
   clubs,
   collegeMemberships,
   colleges,
   collegeVerificationRequests,
+  eventApprovals,
   eventAttendance,
   eventProposals,
   eventRegistrations,
@@ -19,6 +23,10 @@ import {
   reports,
   roleRequests,
   userRoles,
+  volunteerAttendance,
+  volunteerLeaders,
+  volunteerTeamMembers,
+  volunteerTeams,
 } from '../db/schema.ts';
 import {
   hasAuthorizedRole,
@@ -323,6 +331,13 @@ collegesRouter.get(
         allProfiles,
         roleRequestRows,
         facultyAssignmentRows,
+        clubFacultyRows,
+        volTeamRows,
+        volLeaderRows,
+        eventApprovalRows,
+        allVolAtt,
+        allClubAtt,
+        attAuditRows,
       ] = await Promise.all([
         db.select().from(colleges).where(eq(colleges.id, requestedCollegeId)).limit(1),
         db
@@ -362,11 +377,33 @@ collegesRouter.get(
           .select()
           .from(facultyEventAssignments)
           .where(eq(facultyEventAssignments.collegeId, requestedCollegeId)),
+        db
+          .select()
+          .from(clubFacultyAssignments)
+          .where(and(eq(clubFacultyAssignments.collegeId, requestedCollegeId), eq(clubFacultyAssignments.status, 'active'))),
+        db.select().from(volunteerTeams).where(eq(volunteerTeams.collegeId, requestedCollegeId)),
+        db.select().from(volunteerLeaders).where(eq(volunteerLeaders.collegeId, requestedCollegeId)),
+        db
+          .select()
+          .from(eventApprovals)
+          .where(eq(eventApprovals.collegeId, requestedCollegeId))
+          .orderBy(desc(eventApprovals.createdAt)),
+        db.select().from(volunteerAttendance),
+        db.select().from(clubActivityAttendance),
+        db
+          .select()
+          .from(attendanceAuditLogs)
+          .where(eq(attendanceAuditLogs.collegeId, requestedCollegeId))
+          .orderBy(desc(attendanceAuditLogs.createdAt))
+          .limit(50),
       ]);
 
       const profileMap = new Map(allProfiles.map((p) => [p.id, p]));
       const permMap = new Map(permRows.map((pm) => [pm.userId, pm]));
       const clubMap = new Map(clubRows.map((c) => [c.id, c]));
+      const collegeEventIds = new Set(eventRows.map((e) => e.id));
+      const collegeClubIds = new Set(clubRows.map((c) => c.id));
+      const teamMap = new Map(volTeamRows.map((t) => [t.id, t]));
 
       const collegeUsers = allProfiles.filter((p) => p.collegeId === requestedCollegeId);
       const facultyMemberIds = new Set(
@@ -398,6 +435,10 @@ collegesRouter.get(
 
       res.json({
         college: collegeRows[0] || null,
+        policies: {
+          approvalPolicy: collegeRows[0]?.approvalPolicy || null,
+          clubHierarchyPolicy: collegeRows[0]?.clubHierarchyPolicy || null,
+        },
         students,
         faculty,
         roleRequests: roleRequestRows.map((rq) => ({
@@ -409,6 +450,36 @@ collegesRouter.get(
           ...fa,
           facultyName: profileMap.get(fa.facultyId)?.fullName || 'Faculty',
         })),
+        clubFacultyAssignments: clubFacultyRows.map((cfa) => ({
+          ...cfa,
+          facultyName: profileMap.get(cfa.facultyId)?.fullName || 'Faculty',
+          clubName: clubMap.get(cfa.clubId)?.name || 'Club',
+        })),
+        volunteerTeams: volTeamRows,
+        volunteerLeaders: volLeaderRows.map((vl) => ({
+          ...vl,
+          userName: profileMap.get(vl.userId)?.fullName || 'Volunteer',
+          userEmail: profileMap.get(vl.userId)?.email || '',
+          teamName: teamMap.get(vl.teamId)?.name || 'Team',
+        })),
+        eventApprovals: eventApprovalRows.map((ea) => ({
+          ...ea,
+          reviewerName: ea.reviewerId ? profileMap.get(ea.reviewerId)?.fullName || 'Reviewer' : 'Reviewer',
+        })),
+        attendanceSummary: {
+          eventPresentCount: allAtt.filter((a) => collegeEventIds.has(a.eventId) && a.status === 'present').length,
+          volunteerVerifiedCount: allVolAtt.filter(
+            (va) => va.eventId && collegeEventIds.has(va.eventId) && (va.status === 'verified' || va.status === 'present'),
+          ).length,
+          clubActivityPresentCount: allClubAtt.filter(
+            (ca) => collegeClubIds.has(ca.clubId) && ca.status === 'present',
+          ).length,
+          recentAuditLogs: attAuditRows.map((l) => ({
+            ...l,
+            targetUserName: l.targetUserId ? profileMap.get(l.targetUserId)?.fullName || 'Member' : 'Member',
+            editorName: l.editedBy ? profileMap.get(l.editedBy)?.fullName || 'Staff' : 'Staff',
+          })),
+        },
         memberships: memRows.map((m) => {
           const u = profileMap.get(m.userId);
           return {
@@ -441,6 +512,7 @@ collegesRouter.get(
         clubs: clubRows.map((c) => ({
           ...c,
           coordinatorName: c.coordinatorId ? profileMap.get(c.coordinatorId)?.fullName || c.presidentName : c.presidentName,
+          facultyAdvisorName: c.facultyAdvisorId ? profileMap.get(c.facultyAdvisorId)?.fullName || '' : '',
         })),
         reports: reportRows,
         proposals: proposalRows.map((pr) => ({
@@ -718,6 +790,7 @@ collegesRouter.patch(
       }
 
       const statusMap: Record<string, typeof events.$inferSelect.status> = {
+        under_review: 'Under Review',
         approve: 'Approved',
         publish: 'Registration Open',
         request_changes: 'Changes Requested',
@@ -726,8 +799,31 @@ collegesRouter.patch(
       };
       const nextStatus = statusMap[String(decision)];
       if (!nextStatus) {
-        res.status(400).json({ error: 'Invalid review decision. Use approve, publish, request_changes, reject, or cancel.' });
+        res.status(400).json({ error: 'Invalid review decision. Use under_review, approve, publish, request_changes, reject, or cancel.' });
         return;
+      }
+
+      if ((decision === 'approve' || decision === 'publish') && event.collegeId && event.clubId && !req.body?.overrideFacultyApproval) {
+        const colRows = await db.select().from(colleges).where(eq(colleges.id, event.collegeId)).limit(1);
+        if (colRows[0]?.approvalPolicy?.requireFacultyApprovalForClubEvents) {
+          const facApprovals = await db
+            .select()
+            .from(eventApprovals)
+            .where(
+              and(
+                eq(eventApprovals.eventId, eventId),
+                eq(eventApprovals.stage, 'faculty_review'),
+                eq(eventApprovals.decision, 'approved'),
+              ),
+            )
+            .limit(1);
+          if (!facApprovals[0]) {
+            res.status(400).json({
+              error: 'College policy requires Faculty Advisor approval before College Admin approval for club events (pass overrideFacultyApproval: true to override).',
+            });
+            return;
+          }
+        }
       }
 
       const notes = typeof reviewNotes === 'string' ? reviewNotes.trim().slice(0, 800) : '';
@@ -748,6 +844,16 @@ collegesRouter.patch(
         })
         .where(eq(events.id, eventId))
         .returning();
+
+      await db.insert(eventApprovals).values({
+        eventId,
+        collegeId: event.collegeId,
+        reviewerId: req.profile!.id,
+        reviewerRole: req.profile!.role,
+        stage: 'admin_review',
+        decision: String(decision),
+        comments: notes,
+      });
 
       const ownerId = event.organizerId || event.createdBy;
       if (ownerId) {
@@ -1330,6 +1436,335 @@ collegesRouter.patch(
     } catch (err) {
       console.error('PATCH /api/college-admin/users/:userId/status failed:', err);
       res.status(500).json({ error: 'Failed to update member status' });
+    }
+  },
+);
+
+// College Admin Configurable Approval & Club Hierarchy Policies
+collegesRouter.get(
+  '/api/college-admin/policies',
+  requireAuth,
+  requireRole('college_admin', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const targetCollegeId = Number(req.query['collegeId']) || req.profile!.collegeId;
+      if (!targetCollegeId) {
+        res.status(400).json({ error: 'College ID is required' });
+        return;
+      }
+      const allowed = await isCollegeAdminFor(req.profile!, targetCollegeId);
+      if (!allowed) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      const rows = await db.select().from(colleges).where(eq(colleges.id, targetCollegeId)).limit(1);
+      if (!rows[0]) {
+        res.status(404).json({ error: 'College not found' });
+        return;
+      }
+      res.json({
+        collegeId: targetCollegeId,
+        approvalPolicy: rows[0].approvalPolicy,
+        clubHierarchyPolicy: rows[0].clubHierarchyPolicy,
+      });
+    } catch (err) {
+      console.error('GET /api/college-admin/policies failed:', err);
+      res.status(500).json({ error: 'Failed to load college policies' });
+    }
+  },
+);
+
+collegesRouter.put(
+  '/api/college-admin/policies',
+  requireAuth,
+  requireRole('college_admin', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const b = req.body ?? {};
+      const targetCollegeId = Number(b.collegeId) || req.profile!.collegeId;
+      if (!targetCollegeId) {
+        res.status(400).json({ error: 'College ID is required' });
+        return;
+      }
+      const allowed = await isCollegeAdminFor(req.profile!, targetCollegeId);
+      if (!allowed) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      const existingRows = await db.select().from(colleges).where(eq(colleges.id, targetCollegeId)).limit(1);
+      const existing = existingRows[0];
+      if (!existing) {
+        res.status(404).json({ error: 'College not found' });
+        return;
+      }
+
+      const validWorkflows = ['standard', 'faculty_then_admin', 'coordinator_then_faculty_admin', 'direct_admin'] as const;
+      const incomingApproval = b.approvalPolicy || {};
+      const incomingClub = b.clubHierarchyPolicy || {};
+
+      const nextApprovalPolicy = {
+        workflowType: validWorkflows.includes(incomingApproval.workflowType)
+          ? incomingApproval.workflowType
+          : existing.approvalPolicy.workflowType,
+        requireFacultyAdvisorForClubs:
+          incomingApproval.requireFacultyAdvisorForClubs !== undefined
+            ? Boolean(incomingApproval.requireFacultyAdvisorForClubs)
+            : existing.approvalPolicy.requireFacultyAdvisorForClubs,
+        requireFacultyApprovalForClubEvents:
+          incomingApproval.requireFacultyApprovalForClubEvents !== undefined
+            ? Boolean(incomingApproval.requireFacultyApprovalForClubEvents)
+            : existing.approvalPolicy.requireFacultyApprovalForClubEvents,
+        allowOrganizerDirectPublish:
+          incomingApproval.allowOrganizerDirectPublish !== undefined
+            ? Boolean(incomingApproval.allowOrganizerDirectPublish)
+            : existing.approvalPolicy.allowOrganizerDirectPublish,
+        allowCoordinatorVolunteerSelection:
+          incomingApproval.allowCoordinatorVolunteerSelection !== undefined
+            ? Boolean(incomingApproval.allowCoordinatorVolunteerSelection)
+            : existing.approvalPolicy.allowCoordinatorVolunteerSelection,
+      };
+
+      const nextClubPolicy = {
+        allowClubMemberJoinAutoApprove:
+          incomingClub.allowClubMemberJoinAutoApprove !== undefined
+            ? Boolean(incomingClub.allowClubMemberJoinAutoApprove)
+            : existing.clubHierarchyPolicy.allowClubMemberJoinAutoApprove,
+        allowCoordinatorPromoteVolunteerLeader:
+          incomingClub.allowCoordinatorPromoteVolunteerLeader !== undefined
+            ? Boolean(incomingClub.allowCoordinatorPromoteVolunteerLeader)
+            : existing.clubHierarchyPolicy.allowCoordinatorPromoteVolunteerLeader,
+        requireFacultyForVolunteerLeader:
+          incomingClub.requireFacultyForVolunteerLeader !== undefined
+            ? Boolean(incomingClub.requireFacultyForVolunteerLeader)
+            : existing.clubHierarchyPolicy.requireFacultyForVolunteerLeader,
+      };
+
+      const [updated] = await db
+        .update(colleges)
+        .set({
+          approvalPolicy: nextApprovalPolicy,
+          clubHierarchyPolicy: nextClubPolicy,
+          updatedAt: new Date(),
+        })
+        .where(eq(colleges.id, targetCollegeId))
+        .returning();
+
+      await logAudit({
+        actorId: req.profile!.id,
+        actorEmail: req.profile!.email,
+        actorRole: req.profile!.role,
+        action: 'college_admin.policies_updated',
+        entityType: 'college',
+        entityId: targetCollegeId,
+        collegeId: targetCollegeId,
+        details: { approvalPolicy: nextApprovalPolicy, clubHierarchyPolicy: nextClubPolicy },
+      });
+
+      res.json({
+        college: updated,
+        approvalPolicy: updated.approvalPolicy,
+        clubHierarchyPolicy: updated.clubHierarchyPolicy,
+      });
+    } catch (err) {
+      console.error('PUT /api/college-admin/policies failed:', err);
+      res.status(500).json({ error: 'Failed to update college policies' });
+    }
+  },
+);
+
+// Assign a Faculty Advisor to a Club
+collegesRouter.patch(
+  '/api/college-admin/clubs/:id/faculty-advisor',
+  requireAuth,
+  requireRole('college_admin', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const clubId = Number(req.params['id']);
+      const facultyId = Number(req.body?.facultyId);
+      const roleLabel = String(req.body?.roleLabel || 'Faculty Advisor').trim().slice(0, 80);
+      if (!Number.isInteger(facultyId) || facultyId <= 0) {
+        res.status(400).json({ error: 'Valid facultyId is required.' });
+        return;
+      }
+
+      const clubRows = await db.select().from(clubs).where(eq(clubs.id, clubId)).limit(1);
+      const club = clubRows[0];
+      if (!club || !club.collegeId) {
+        res.status(404).json({ error: 'Club not found' });
+        return;
+      }
+
+      const allowed = await isCollegeAdminFor(req.profile!, club.collegeId);
+      if (!allowed) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      const facRows = await db.select().from(profiles).where(eq(profiles.id, facultyId)).limit(1);
+      if (!facRows[0] || facRows[0].collegeId !== club.collegeId) {
+        res.status(400).json({ error: 'Faculty Advisor must belong to the same verified college.' });
+        return;
+      }
+
+      const [updatedClub] = await db
+        .update(clubs)
+        .set({ facultyAdvisorId: facultyId, updatedAt: new Date() })
+        .where(eq(clubs.id, clubId))
+        .returning();
+
+      await db
+        .insert(clubFacultyAssignments)
+        .values({
+          clubId,
+          facultyId,
+          collegeId: club.collegeId,
+          roleLabel,
+          assignedBy: req.profile!.id,
+          status: 'active',
+        })
+        .onConflictDoUpdate({
+          target: [clubFacultyAssignments.clubId, clubFacultyAssignments.facultyId],
+          set: { status: 'active', roleLabel, assignedBy: req.profile!.id },
+        });
+
+      await db
+        .insert(userRoles)
+        .values({
+          userId: facultyId,
+          role: 'faculty',
+          collegeId: club.collegeId,
+          clubId,
+          status: 'active',
+          grantedBy: req.profile!.id,
+        })
+        .onConflictDoUpdate({
+          target: [userRoles.userId, userRoles.role],
+          set: { status: 'active', collegeId: club.collegeId, grantedBy: req.profile!.id, updatedAt: new Date() },
+        });
+
+      await createNotification(
+        facultyId,
+        'club_assignment',
+        'Assigned as Club Faculty Advisor',
+        `You have been assigned as ${roleLabel} for ${club.name}.`,
+        '/faculty/clubs',
+        { sendEmail: true },
+      );
+
+      await logAudit({
+        actorId: req.profile!.id,
+        actorEmail: req.profile!.email,
+        actorRole: req.profile!.role,
+        action: 'college_admin.club_faculty_assigned',
+        entityType: 'club',
+        entityId: clubId,
+        collegeId: club.collegeId,
+        details: { facultyId, roleLabel },
+      });
+
+      res.json({ club: updatedClub });
+    } catch (err) {
+      console.error('PATCH /api/college-admin/clubs/:id/faculty-advisor failed:', err);
+      res.status(500).json({ error: 'Failed to assign club Faculty Advisor' });
+    }
+  },
+);
+
+// College Admin assigns or approves Volunteer Leaders for a team
+collegesRouter.post(
+  '/api/college-admin/volunteer-leaders',
+  requireAuth,
+  requireRole('college_admin', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const teamId = Number(req.body?.teamId);
+      const targetUserId = Number(req.body?.userId);
+      const title = String(req.body?.title || 'Volunteer Leader').trim().slice(0, 100);
+      if (!Number.isInteger(teamId) || !Number.isInteger(targetUserId)) {
+        res.status(400).json({ error: 'Valid teamId and userId are required.' });
+        return;
+      }
+
+      const teamRows = await db.select().from(volunteerTeams).where(eq(volunteerTeams.id, teamId)).limit(1);
+      const team = teamRows[0];
+      if (!team || !team.collegeId) {
+        res.status(404).json({ error: 'Volunteer team not found' });
+        return;
+      }
+
+      const allowed = await isCollegeAdminFor(req.profile!, team.collegeId);
+      if (!allowed) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      const userRows = await db.select().from(profiles).where(eq(profiles.id, targetUserId)).limit(1);
+      if (!userRows[0] || userRows[0].collegeId !== team.collegeId) {
+        res.status(400).json({ error: 'Selected student/volunteer must belong to the same college.' });
+        return;
+      }
+
+      const [leader] = await db
+        .insert(volunteerLeaders)
+        .values({
+          teamId,
+          userId: targetUserId,
+          collegeId: team.collegeId,
+          eventId: team.eventId,
+          clubId: team.clubId,
+          title,
+          status: 'active',
+          assignedBy: req.profile!.id,
+          approvedBy: req.profile!.id,
+        })
+        .onConflictDoUpdate({
+          target: [volunteerLeaders.teamId, volunteerLeaders.userId],
+          set: { status: 'active', title, approvedBy: req.profile!.id },
+        })
+        .returning();
+
+      await db
+        .insert(volunteerTeamMembers)
+        .values({
+          teamId,
+          userId: targetUserId,
+          roleInTeam: title,
+          status: 'active',
+          addedBy: req.profile!.id,
+        })
+        .onConflictDoNothing();
+
+      for (const r of ['volunteer', 'volunteer_leader'] as const) {
+        await db
+          .insert(userRoles)
+          .values({
+            userId: targetUserId,
+            role: r,
+            collegeId: team.collegeId,
+            clubId: team.clubId,
+            status: 'active',
+            grantedBy: req.profile!.id,
+          })
+          .onConflictDoUpdate({
+            target: [userRoles.userId, userRoles.role],
+            set: { status: 'active', collegeId: team.collegeId, grantedBy: req.profile!.id, updatedAt: new Date() },
+          });
+      }
+
+      await createNotification(
+        targetUserId,
+        'volunteer_leader',
+        'Assigned Volunteer Leader',
+        `You were appointed as ${title} for "${team.name}".`,
+        '/volunteer-leader/dashboard',
+        { sendEmail: true },
+      );
+
+      res.status(201).json({ leader });
+    } catch (err) {
+      console.error('POST /api/college-admin/volunteer-leaders failed:', err);
+      res.status(500).json({ error: 'Failed to assign volunteer leader' });
     }
   },
 );

@@ -12,9 +12,12 @@ import {
 
 export type UserRole =
   | 'student'
+  | 'club_member'
+  | 'volunteer'
+  | 'volunteer_leader'
+  | 'club_coordinator'
   | 'faculty'
   | 'college_organizer'
-  | 'club_coordinator'
   | 'college_admin'
   | 'platform_admin';
 
@@ -27,6 +30,8 @@ export type CollegeVerificationStatus =
 
 export type EventStatus =
   | 'Draft'
+  | 'Submitted'
+  | 'Under Review'
   | 'Pending Approval'
   | 'Approved'
   | 'Changes Requested'
@@ -75,6 +80,20 @@ export const eventCategories = pgTable('event_categories', {
   sortOrder: integer('sort_order').notNull().default(0),
 });
 
+export interface CollegeApprovalPolicy {
+  workflowType: 'standard' | 'faculty_then_admin' | 'coordinator_then_faculty_admin' | 'direct_admin';
+  requireFacultyAdvisorForClubs: boolean;
+  requireFacultyApprovalForClubEvents: boolean;
+  allowOrganizerDirectPublish: boolean;
+  allowCoordinatorVolunteerSelection: boolean;
+}
+
+export interface CollegeClubHierarchyPolicy {
+  allowClubMemberJoinAutoApprove: boolean;
+  allowCoordinatorPromoteVolunteerLeader: boolean;
+  requireFacultyForVolunteerLeader: boolean;
+}
+
 export const colleges = pgTable(
   'colleges',
   {
@@ -92,6 +111,24 @@ export const colleges = pgTable(
     isVerified: boolean('is_verified').notNull().default(false),
     verifiedAt: timestamp('verified_at'),
     verifiedBy: integer('verified_by'),
+    approvalPolicy: jsonb('approval_policy')
+      .$type<CollegeApprovalPolicy>()
+      .notNull()
+      .default({
+        workflowType: 'standard',
+        requireFacultyAdvisorForClubs: false,
+        requireFacultyApprovalForClubEvents: false,
+        allowOrganizerDirectPublish: false,
+        allowCoordinatorVolunteerSelection: true,
+      }),
+    clubHierarchyPolicy: jsonb('club_hierarchy_policy')
+      .$type<CollegeClubHierarchyPolicy>()
+      .notNull()
+      .default({
+        allowClubMemberJoinAutoApprove: false,
+        allowCoordinatorPromoteVolunteerLeader: true,
+        requireFacultyForVolunteerLeader: false,
+      }),
     createdBy: integer('created_by'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -260,6 +297,7 @@ export const clubs = pgTable(
     meetingSchedule: text('meeting_schedule').notNull().default(''),
     presidentName: text('president_name').notNull().default(''),
     coordinatorId: integer('coordinator_id').references(() => profiles.id, { onDelete: 'set null' }),
+    facultyAdvisorId: integer('faculty_advisor_id').references(() => profiles.id, { onDelete: 'set null' }),
     imageUrl: text('image_url').notNull().default(''),
     isActive: boolean('is_active').notNull().default(true),
     isSeeded: boolean('is_seeded').notNull().default(false),
@@ -325,6 +363,7 @@ export const events = pgTable(
     onlineAccessNotes: text('online_access_notes').notNull().default(''),
     organizer: text('organizer').notNull(),
     organizerId: integer('organizer_id').references(() => profiles.id, { onDelete: 'set null' }),
+    facultyAdvisorId: integer('faculty_advisor_id').references(() => profiles.id, { onDelete: 'set null' }),
     registrationDeadline: text('registration_deadline').notNull(),
     eligibility: text('eligibility').notNull().default('all_colleges'), // all_colleges | college_only | selected_departments
     eligibilityDetails: text('eligibility_details').notNull().default('Open to verified students'),
@@ -332,6 +371,7 @@ export const events = pgTable(
     maxCapacity: integer('max_capacity').notNull().default(150),
     requiresApproval: boolean('requires_approval').notNull().default(false),
     volunteerRecruitmentOpen: boolean('volunteer_recruitment_open').notNull().default(false),
+    requiredVolunteerCount: integer('required_volunteer_count').notNull().default(0),
     certificateEnabled: boolean('certificate_enabled').notNull().default(true),
     certificateTemplateId: integer('certificate_template_id').references(() => certificateTemplates.id, {
       onDelete: 'set null',
@@ -468,7 +508,15 @@ export const volunteerApplications = pgTable(
     motivation: text('motivation').notNull().default(''),
     skillsSummary: text('skills_summary').notNull().default(''),
     availability: text('availability').notNull().default(''),
-    status: text('status').notNull().default('pending'), // pending | approved | rejected | withdrawn
+    preferredTeam: text('preferred_team').notNull().default(''),
+    experience: text('experience').notNull().default(''),
+    additionalInfo: text('additional_info').notNull().default(''),
+    teamId: integer('team_id'),
+    status: text('status').notNull().default('applied'), // applied | under_review | shortlisted | selected | approved | rejected | withdrawn
+    statusHistory: jsonb('status_history')
+      .$type<{ status: string; actorId?: number; note?: string; at: string }[]>()
+      .notNull()
+      .default([]),
     reviewedBy: integer('reviewed_by').references(() => profiles.id, { onDelete: 'set null' }),
     reviewNotes: text('review_notes').notNull().default(''),
     reviewedAt: timestamp('reviewed_at'),
@@ -487,10 +535,12 @@ export const volunteerAssignments = pgTable(
     applicationId: integer('application_id').references(() => volunteerApplications.id, { onDelete: 'set null' }),
     opportunityId: integer('opportunity_id').references(() => volunteerOpportunities.id, { onDelete: 'cascade' }),
     eventId: integer('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    teamId: integer('team_id'),
     userId: integer('user_id')
       .notNull()
       .references(() => profiles.id, { onDelete: 'cascade' }),
     assignedRole: text('assigned_role').notNull(),
+    isTeamLeader: boolean('is_team_leader').notNull().default(false),
     shiftTime: text('shift_time').notNull().default(''),
     locationArea: text('location_area').notNull().default(''),
     assignedBy: integer('assigned_by').references(() => profiles.id, { onDelete: 'set null' }),
@@ -561,7 +611,7 @@ export const certificates = pgTable(
     eventTitle: text('event_title').notNull(),
     clubId: integer('club_id').references(() => clubs.id, { onDelete: 'set null' }),
     templateId: integer('template_id').references(() => certificateTemplates.id, { onDelete: 'set null' }),
-    certificateType: text('certificate_type').notNull().default('participant'), // participant | volunteer | winner | coordinator
+    certificateType: text('certificate_type').notNull().default('participant'), // participant | volunteer | club_member | leadership | winner | coordinator
     roleOrAchievement: text('role_or_achievement').notNull().default('Participant'),
     issueDate: text('issue_date').notNull(),
     issuedBy: integer('issued_by').references(() => profiles.id, { onDelete: 'set null' }),
@@ -570,6 +620,8 @@ export const certificates = pgTable(
     revokedAt: timestamp('revoked_at'),
     revokedBy: integer('revoked_by').references(() => profiles.id, { onDelete: 'set null' }),
     revocationReason: text('revocation_reason').notNull().default(''),
+    correctionReason: text('correction_reason').notNull().default(''),
+    correctedFromId: integer('corrected_from_id'),
     pdfFileId: integer('pdf_file_id').references(() => uploadedFiles.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -1060,3 +1112,316 @@ export const facultyEventAssignments = pgTable(
     index('faculty_event_assignments_faculty_idx').on(table.facultyId),
   ],
 );
+
+export const facultyProfiles = pgTable(
+  'faculty_profiles',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .unique()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    designation: text('designation').notNull().default('Faculty Advisor'),
+    department: text('department').notNull().default(''),
+    specialization: text('specialization').notNull().default(''),
+    officeRoom: text('office_room').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('faculty_profiles_college_idx').on(table.collegeId)],
+);
+
+export const roleAssignments = pgTable(
+  'role_assignments',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    role: text('role').$type<UserRole>().notNull(),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    scopeType: text('scope_type').notNull().default('college'), // college | club | event | team
+    scopeId: integer('scope_id'),
+    status: text('status').notNull().default('active'), // active | revoked
+    assignedBy: integer('assigned_by').references(() => profiles.id, { onDelete: 'set null' }),
+    note: text('note').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('role_assignments_user_idx').on(table.userId),
+    index('role_assignments_college_idx').on(table.collegeId),
+  ],
+);
+
+export const clubFacultyAssignments = pgTable(
+  'club_faculty_assignments',
+  {
+    id: serial('id').primaryKey(),
+    clubId: integer('club_id')
+      .notNull()
+      .references(() => clubs.id, { onDelete: 'cascade' }),
+    facultyId: integer('faculty_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    roleLabel: text('role_label').notNull().default('Faculty Advisor'),
+    assignedBy: integer('assigned_by').references(() => profiles.id, { onDelete: 'set null' }),
+    status: text('status').notNull().default('active'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('club_faculty_unique_idx').on(table.clubId, table.facultyId),
+    index('club_faculty_faculty_idx').on(table.facultyId),
+  ],
+);
+
+export const clubCoordinators = pgTable(
+  'club_coordinators',
+  {
+    id: serial('id').primaryKey(),
+    clubId: integer('club_id')
+      .notNull()
+      .references(() => clubs.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    roleTitle: text('role_title').notNull().default('Club Coordinator'),
+    status: text('status').notNull().default('active'), // active | revoked
+    assignedBy: integer('assigned_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('club_coord_unique_idx').on(table.clubId, table.userId),
+    index('club_coord_user_idx').on(table.userId),
+  ],
+);
+
+export const clubActivities = pgTable(
+  'club_activities',
+  {
+    id: serial('id').primaryKey(),
+    clubId: integer('club_id')
+      .notNull()
+      .references(() => clubs.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    activityType: text('activity_type').notNull().default('Workshop'), // Workshop | Meeting | Practice | Project Session | Drive
+    activityDate: text('activity_date').notNull(),
+    startTime: text('start_time').notNull().default(''),
+    endTime: text('end_time').notNull().default(''),
+    venue: text('venue').notNull().default(''),
+    status: text('status').notNull().default('Scheduled'), // Scheduled | Ongoing | Completed | Cancelled
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('club_activities_club_idx').on(table.clubId)],
+);
+
+export const clubActivityAttendance = pgTable(
+  'club_activity_attendance',
+  {
+    id: serial('id').primaryKey(),
+    activityId: integer('activity_id')
+      .notNull()
+      .references(() => clubActivities.id, { onDelete: 'cascade' }),
+    clubId: integer('club_id')
+      .notNull()
+      .references(() => clubs.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('present'), // present | absent | excused
+    verificationMethod: text('verification_method').notNull().default('manual'), // manual | qr | session_code
+    markedBy: integer('marked_by').references(() => profiles.id, { onDelete: 'set null' }),
+    notes: text('notes').notNull().default(''),
+    markedAt: timestamp('marked_at').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('club_activity_att_unique_idx').on(table.activityId, table.userId),
+    index('club_activity_att_user_idx').on(table.userId),
+  ],
+);
+
+export const volunteerTeams = pgTable(
+  'volunteer_teams',
+  {
+    id: serial('id').primaryKey(),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    eventId: integer('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    clubId: integer('club_id').references(() => clubs.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    locationArea: text('location_area').notNull().default(''),
+    maxMembers: integer('max_members').notNull().default(20),
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('vol_teams_college_idx').on(table.collegeId), index('vol_teams_event_idx').on(table.eventId)],
+);
+
+export const volunteerTeamMembers = pgTable(
+  'volunteer_team_members',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => volunteerTeams.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    assignmentId: integer('assignment_id').references(() => volunteerAssignments.id, { onDelete: 'set null' }),
+    roleInTeam: text('role_in_team').notNull().default('Volunteer'),
+    status: text('status').notNull().default('active'), // active | inactive
+    addedBy: integer('added_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('vol_team_member_unique_idx').on(table.teamId, table.userId),
+    index('vol_team_member_user_idx').on(table.userId),
+  ],
+);
+
+export const volunteerLeaders = pgTable(
+  'volunteer_leaders',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => volunteerTeams.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    eventId: integer('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    clubId: integer('club_id').references(() => clubs.id, { onDelete: 'cascade' }),
+    title: text('title').notNull().default('Volunteer Leader'),
+    status: text('status').notNull().default('active'), // active | revoked
+    assignedBy: integer('assigned_by').references(() => profiles.id, { onDelete: 'set null' }),
+    approvedBy: integer('approved_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('vol_leader_team_user_unique_idx').on(table.teamId, table.userId),
+    index('vol_leader_user_idx').on(table.userId),
+  ],
+);
+
+export const volunteerDutySchedules = pgTable(
+  'volunteer_duty_schedules',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => volunteerTeams.id, { onDelete: 'cascade' }),
+    eventId: integer('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    shiftDate: text('shift_date').notNull().default(''),
+    startTime: text('start_time').notNull().default(''),
+    endTime: text('end_time').notNull().default(''),
+    locationArea: text('location_area').notNull().default(''),
+    assignedUserId: integer('assigned_user_id').references(() => profiles.id, { onDelete: 'set null' }),
+    notes: text('notes').notNull().default(''),
+    status: text('status').notNull().default('Scheduled'), // Scheduled | In Progress | Completed
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('vol_duty_team_idx').on(table.teamId)],
+);
+
+export const volunteerChecklists = pgTable(
+  'volunteer_checklists',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => volunteerTeams.id, { onDelete: 'cascade' }),
+    eventId: integer('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    isCompleted: boolean('is_completed').notNull().default(false),
+    completedBy: integer('completed_by').references(() => profiles.id, { onDelete: 'set null' }),
+    completedAt: timestamp('completed_at'),
+    createdBy: integer('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('vol_checklist_team_idx').on(table.teamId)],
+);
+
+export const volunteerIssueReports = pgTable(
+  'volunteer_issue_reports',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => volunteerTeams.id, { onDelete: 'cascade' }),
+    eventId: integer('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    reporterId: integer('reporter_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    severity: text('severity').notNull().default('medium'), // low | medium | high | critical
+    description: text('description').notNull(),
+    status: text('status').notNull().default('open'), // open | in_review | resolved
+    resolutionNotes: text('resolution_notes').notNull().default(''),
+    resolvedBy: integer('resolved_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('vol_issues_team_idx').on(table.teamId)],
+);
+
+export const eventApprovals = pgTable(
+  'event_approvals',
+  {
+    id: serial('id').primaryKey(),
+    eventId: integer('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    reviewerId: integer('reviewer_id').references(() => profiles.id, { onDelete: 'set null' }),
+    reviewerRole: text('reviewer_role').notNull(),
+    stage: text('stage').notNull().default('admin_review'), // coordinator_review | faculty_review | admin_review
+    decision: text('decision').notNull(), // submitted | approved | changes_requested | rejected | published | cancelled
+    comments: text('comments').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('event_approvals_event_idx').on(table.eventId)],
+);
+
+export const attendanceAuditLogs = pgTable(
+  'attendance_audit_logs',
+  {
+    id: serial('id').primaryKey(),
+    attendanceType: text('attendance_type').notNull(), // event_participant | volunteer | club_activity
+    attendanceRecordId: integer('attendance_record_id').notNull(),
+    targetUserId: integer('target_user_id').references(() => profiles.id, { onDelete: 'set null' }),
+    collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'cascade' }),
+    eventId: integer('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    clubId: integer('club_id').references(() => clubs.id, { onDelete: 'cascade' }),
+    previousStatus: text('previous_status').notNull().default(''),
+    newStatus: text('new_status').notNull(),
+    previousHours: integer('previous_hours'),
+    newHours: integer('new_hours'),
+    reason: text('reason').notNull().default(''),
+    editedBy: integer('edited_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('att_audit_college_idx').on(table.collegeId), index('att_audit_target_idx').on(table.targetUserId)],
+);
+

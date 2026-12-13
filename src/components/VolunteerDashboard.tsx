@@ -23,7 +23,11 @@ interface VolunteerApplicationItem {
   opportunityId: number;
   status: string;
   motivation: string;
+  preferredTeam?: string;
+  experience?: string;
+  additionalInfo?: string;
   reviewNotes: string;
+  statusHistory?: { status: string; actorId?: number; note?: string; at: string }[];
   eventTitle: string;
   createdAt: string;
   opportunity: VolunteerOpportunity | null;
@@ -81,6 +85,9 @@ export function VolunteerDashboard({
   const [motivation, setMotivation] = useState('');
   const [skillsSummary, setSkillsSummary] = useState('');
   const [availability, setAvailability] = useState('');
+  const [preferredTeam, setPreferredTeam] = useState('');
+  const [experience, setExperience] = useState('');
+  const [additionalInfo, setAdditionalInfo] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // Task submission state
@@ -174,7 +181,14 @@ export function VolunteerDashboard({
     try {
       const res = await authFetch(`/api/volunteers/opportunities/${applyTarget.id}/apply`, {
         method: 'POST',
-        body: JSON.stringify({ motivation, skillsSummary, availability }),
+        body: JSON.stringify({
+          motivation,
+          skillsSummary,
+          availability,
+          preferredTeam,
+          experience,
+          additionalInfo,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -186,12 +200,36 @@ export function VolunteerDashboard({
       setMotivation('');
       setSkillsSummary('');
       setAvailability('');
+      setPreferredTeam('');
+      setExperience('');
+      setAdditionalInfo('');
       await loadData();
       setTab('applications');
     } catch {
       toast('Network error while submitting application.', 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleWithdrawApplication = async (appId: number) => {
+    if (isDemoMode) {
+      toast('Demo Mode is read-only.', 'info');
+      return;
+    }
+    try {
+      const res = await authFetch(`/api/volunteers/applications/${appId}/withdraw`, {
+        method: 'PATCH',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to withdraw application', 'error');
+        return;
+      }
+      toast('Volunteer application withdrawn.', 'success');
+      await loadData();
+    } catch {
+      toast('Failed to withdraw application.', 'error');
     }
   };
 
@@ -399,30 +437,55 @@ export function VolunteerDashboard({
           </div>
         ) : (
           <div className="space-y-3">
-            {applications.map((app) => (
-              <div key={app.id} className="rounded-2xl aurora-glass p-5 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs text-[#CBBCE3]">
-                    {app.opportunity?.roleName || 'Volunteer Role'} · Applied {app.createdAt.slice(0, 10)}
+            {applications.map((app) => {
+              const isFinal = ['selected', 'approved', 'withdrawn', 'rejected'].includes(app.status);
+              return (
+                <div key={app.id} className="rounded-2xl aurora-glass p-5 flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1.5 flex-1 min-w-[240px]">
+                    <div className="text-xs text-[#CBBCE3]">
+                      {app.opportunity?.roleName || 'Volunteer Role'} · Applied {app.createdAt.slice(0, 10)}
+                      {app.preferredTeam ? ` · Team: ${app.preferredTeam}` : ''}
+                    </div>
+                    <h3 className="text-base font-bold text-[#F8F3FF]">
+                      {app.opportunity?.title || app.eventTitle || 'Volunteer Role'}
+                    </h3>
+                    {app.experience && <p className="text-xs text-[#CBBCE3]">Experience: {app.experience}</p>}
+                    {app.reviewNotes && <p className="text-xs text-[#FFB477]">Reviewer Note: {app.reviewNotes}</p>}
+                    {app.statusHistory && app.statusHistory.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {app.statusHistory.map((h, i) => (
+                          <span key={i} className="px-2 py-0.5 rounded-md bg-[#21152F]/70 border border-[#B69CFF]/15 text-[11px] text-[#CBBCE3] capitalize">
+                            {h.status.replace('_', ' ')} ({h.at.slice(0, 10)})
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <h3 className="mt-1 text-base font-bold text-[#F8F3FF]">
-                    {app.opportunity?.title || app.eventTitle || 'Volunteer Role'}
-                  </h3>
-                  {app.reviewNotes && <p className="mt-1 text-xs text-[#CBBCE3]">Reviewer Note: {app.reviewNotes}</p>}
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize border ${
+                        app.status === 'selected' || app.status === 'approved'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                          : app.status === 'rejected' || app.status === 'withdrawn'
+                            ? 'bg-[#FF7867]/15 text-[#FF7867] border-[#FF7867]/40'
+                            : 'bg-[#FFB477]/15 text-[#FFB477] border-[#FFB477]/35'
+                      }`}
+                    >
+                      {app.status.replace('_', ' ')}
+                    </span>
+                    {!isFinal && (
+                      <button
+                        type="button"
+                        onClick={() => handleWithdrawApplication(app.id)}
+                        className="px-3 py-1 rounded-lg border border-[#FF7867]/35 text-xs font-semibold text-[#FF7867] hover:bg-[#FF7867]/15"
+                      >
+                        Withdraw
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <span
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize border ${
-                    app.status === 'approved'
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
-                      : app.status === 'rejected'
-                        ? 'bg-[#FF7867]/15 text-[#FF7867] border-[#FF7867]/40'
-                        : 'bg-[#FFB477]/15 text-[#FFB477] border-[#FFB477]/35'
-                  }`}
-                >
-                  {app.status}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )
       ) : tab === 'assignments' ? (
@@ -614,6 +677,38 @@ export function VolunteerDashboard({
                     className="w-full h-10 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/75 px-3 text-sm text-[#F8F3FF] placeholder:text-[#9D8CB8]"
                   />
                 </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#F8F3FF] mb-1">Preferred Team</label>
+                  <input
+                    type="text"
+                    value={preferredTeam}
+                    onChange={(e) => setPreferredTeam(e.target.value)}
+                    placeholder="Registration, Stage, Logistics..."
+                    className="w-full h-10 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/75 px-3 text-sm text-[#F8F3FF] placeholder:text-[#9D8CB8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#F8F3FF] mb-1">Past Volunteering Experience</label>
+                  <input
+                    type="text"
+                    value={experience}
+                    onChange={(e) => setExperience(e.target.value)}
+                    placeholder="Previous hackathons, clubs, fests..."
+                    className="w-full h-10 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/75 px-3 text-sm text-[#F8F3FF] placeholder:text-[#9D8CB8]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#F8F3FF] mb-1">Additional Info (Optional)</label>
+                <input
+                  type="text"
+                  value={additionalInfo}
+                  onChange={(e) => setAdditionalInfo(e.target.value)}
+                  placeholder="Any scheduling constraints or equipment familiarity..."
+                  className="w-full h-10 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/75 px-3 text-sm text-[#F8F3FF] placeholder:text-[#9D8CB8]"
+                />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
