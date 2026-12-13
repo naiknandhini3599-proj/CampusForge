@@ -1,7 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { db } from '../db/index.ts';
+import { db, hasDbConfig } from '../db/index.ts';
+import { ensureSchemaMigrations } from '../db/migrate.ts';
 import {
   clubCoordinators,
   clubFacultyAssignments,
@@ -330,6 +331,9 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
   }
 
   try {
+    if (hasDbConfig) {
+      await ensureSchemaMigrations();
+    }
     const decoded = await adminAuth.verifyIdToken(token);
     const profile = await syncUserProfile(decoded);
     if (profile.accountStatus === 'suspended') {
@@ -351,6 +355,9 @@ export const optionalAuth = async (req: AuthRequest, _res: Response, next: NextF
     const token = authHeader.slice('Bearer '.length).trim();
     if (token) {
       try {
+        if (hasDbConfig) {
+          await ensureSchemaMigrations();
+        }
         const decoded = await adminAuth.verifyIdToken(token);
         const profile = await syncUserProfile(decoded);
         if (profile.accountStatus !== 'suspended') {
