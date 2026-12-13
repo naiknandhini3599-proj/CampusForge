@@ -17,6 +17,12 @@ const SYSTEM_ROLES = [
     permissions: ['events:register', 'volunteers:apply', 'projects:manage_own', 'ideas:generate', 'certificates:view_own'],
   },
   {
+    code: 'faculty',
+    name: 'Faculty',
+    description: 'Supervise college student projects, mentor teams, publish academic notices, and review assigned campus events.',
+    permissions: ['faculty:classes', 'projects:supervise_college', 'mentorship:manage', 'announcements:publish_academic'],
+  },
+  {
     code: 'college_organizer',
     name: 'College Organizer',
     description: 'Create and manage verified college events, registrations, attendance, volunteers, and certificates.',

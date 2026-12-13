@@ -20,7 +20,45 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+function cleanEnvValue(value?: string): string {
+  const trimmed = (value || '').trim();
+  if (
+    !trimmed ||
+    trimmed === 'your-api-key' ||
+    trimmed === 'your-app-id' ||
+    trimmed.startsWith('MY_')
+  ) {
+    return '';
+  }
+  return trimmed;
+}
+
+const envApiKey = cleanEnvValue(import.meta.env.VITE_FIREBASE_API_KEY);
+const envAuthDomain = cleanEnvValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const envProjectId = cleanEnvValue(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const envStorageBucket = cleanEnvValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const envMessagingSenderId = cleanEnvValue(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const envAppId = cleanEnvValue(import.meta.env.VITE_FIREBASE_APP_ID);
+
+const hasAnyEnv = Boolean(envApiKey || envProjectId || envAppId);
+const hasCompleteEnvConfig = Boolean(envApiKey && envProjectId && envAppId);
+
+const activeFirebaseConfig = hasCompleteEnvConfig
+  ? {
+      apiKey: envApiKey,
+      authDomain: envAuthDomain || `${envProjectId}.firebaseapp.com`,
+      projectId: envProjectId,
+      storageBucket: envStorageBucket || `${envProjectId}.firebasestorage.app`,
+      messagingSenderId: envMessagingSenderId,
+      appId: envAppId,
+    }
+  : firebaseConfig;
+
+export const FIREBASE_PROJECT_ID = activeFirebaseConfig.projectId;
+export const FIREBASE_CONFIG_SOURCE = hasCompleteEnvConfig ? 'env' : 'firebase-applet-config.json';
+export const FIREBASE_ENV_INCOMPLETE = hasAnyEnv && !hasCompleteEnvConfig;
+
+const app = getApps().length ? getApp() : initializeApp(activeFirebaseConfig);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
@@ -34,6 +72,12 @@ export interface ParsedFirebaseAuthError {
 export function mapFirebaseAuthError(err: unknown): ParsedFirebaseAuthError {
   const code = (err as { code?: string })?.code || '';
   switch (code) {
+    case 'auth/configuration-not-found':
+      return {
+        code,
+        isProviderDisabled: true,
+        message: `Firebase Authentication is not initialized yet for project ${FIREBASE_PROJECT_ID}. Open Firebase Console > Build > Authentication > Get started, then enable Email/Password and Google.`,
+      };
     case 'auth/operation-not-allowed':
     case 'auth/admin-restricted-operation':
       return {
@@ -153,13 +197,14 @@ export const registerWithEmail = async (
     await updateProfile(credential.user, { displayName: displayName.trim() });
   }
   let verificationSent = false;
+  let verificationError: string | undefined;
   try {
     await sendEmailVerification(credential.user);
     verificationSent = true;
   } catch (err) {
-    console.warn('Initial verification email could not be sent:', err);
+    verificationError = mapFirebaseAuthError(err).message;
   }
-  return { credential, verificationSent };
+  return { credential, verificationSent, verificationError };
 };
 
 export const resendEmailVerification = async (): Promise<void> => {

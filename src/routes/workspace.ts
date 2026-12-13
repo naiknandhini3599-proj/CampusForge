@@ -21,6 +21,7 @@ import {
   projectTasks,
   projects,
   reports,
+  roleRequests,
   studyResources,
   teamMembers,
   teams,
@@ -245,6 +246,7 @@ workspaceRouter.put('/api/me/profile', requireAuth, async (req: AuthRequest, res
       collegeId,
       collegeName,
       department,
+      course,
       academicYear,
       studentIdNumber,
       bio,
@@ -313,6 +315,7 @@ workspaceRouter.put('/api/me/profile', requireAuth, async (req: AuthRequest, res
         collegeId: resolvedCollegeId,
         collegeName: resolvedCollegeName,
         department: cleanDept,
+        course: typeof course === 'string' ? course.trim().slice(0, 120) : profile.course,
         academicYear: typeof academicYear === 'string' ? academicYear.trim().slice(0, 40) : profile.academicYear,
         studentIdNumber:
           typeof studentIdNumber === 'string' ? studentIdNumber.trim().slice(0, 60) : profile.studentIdNumber,
@@ -343,6 +346,156 @@ workspaceRouter.put('/api/me/profile', requireAuth, async (req: AuthRequest, res
   } catch (err) {
     console.error('PUT /api/me/profile failed:', err);
     res.status(500).json({ error: 'Failed to update profile' });
+  }
+});
+
+// ==================== ROLE REQUEST & APPROVAL CENTER ====================
+workspaceRouter.get('/api/role-requests', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const profile = req.profile!;
+    const [rows, allColleges] = await Promise.all([
+      db.select().from(roleRequests).where(eq(roleRequests.userId, profile.id)).orderBy(desc(roleRequests.createdAt)),
+      db.select().from(colleges),
+    ]);
+    const colMap = new Map(allColleges.map((c) => [c.id, c]));
+    res.json({
+      requests: rows.map((r) => ({
+        ...r,
+        collegeName: colMap.get(r.collegeId)?.name || 'College',
+      })),
+    });
+  } catch (err) {
+    console.error('GET /api/role-requests failed:', err);
+    res.status(500).json({ error: 'Failed to load role requests' });
+  }
+});
+
+workspaceRouter.post('/api/role-requests', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const profile = req.profile!;
+    const {
+      collegeId,
+      requestedRole,
+      department,
+      designation,
+      academicId,
+      verificationNote,
+      documentFileId,
+      documentName,
+    } = req.body ?? {};
+
+    const allowedRequested = ['faculty', 'college_organizer', 'club_coordinator'];
+    if (!allowedRequested.includes(requestedRole)) {
+      res.status(400).json({ error: 'You may request Faculty, Event Organizer, or Club Coordinator access.' });
+      return;
+    }
+
+    const targetCollegeId = Number(collegeId) || profile.collegeId;
+    if (!targetCollegeId) {
+      res.status(400).json({ error: 'Please select a verified college for your role application.' });
+      return;
+    }
+
+    const colRows = await db.select().from(colleges).where(eq(colleges.id, targetCollegeId)).limit(1);
+    const college = colRows[0];
+    if (!college || !college.isVerified) {
+      res.status(400).json({ error: 'Role requests can only be submitted to a verified college.' });
+      return;
+    }
+
+    const existingPending = await db
+      .select()
+      .from(roleRequests)
+      .where(
+        and(
+          eq(roleRequests.userId, profile.id),
+          eq(roleRequests.collegeId, targetCollegeId),
+          eq(roleRequests.requestedRole, requestedRole),
+          eq(roleRequests.status, 'pending'),
+        ),
+      )
+      .limit(1);
+
+    if (existingPending.length > 0) {
+      res.status(409).json({ error: 'You already have a pending request for this role at the selected college.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(roleRequests)
+      .values({
+        userId: profile.id,
+        collegeId: targetCollegeId,
+        requestedRole,
+        department: String(department || profile.department || '').trim().slice(0, 120),
+        designation: String(designation || '').trim().slice(0, 120),
+        academicId: String(academicId || profile.studentIdNumber || '').trim().slice(0, 60),
+        verificationNote: String(verificationNote || '').trim().slice(0, 800),
+        documentFileId: Number(documentFileId) > 0 ? Number(documentFileId) : null,
+        documentName: String(documentName || '').trim().slice(0, 180),
+        status: 'pending',
+      })
+      .returning();
+
+    // Also mirror pending membership entry for unified College Admin visibility
+    await db
+      .insert(collegeMemberships)
+      .values({
+        collegeId: targetCollegeId,
+        userId: profile.id,
+        membershipRole: requestedRole,
+        status: 'pending',
+        department: String(department || profile.department || '').trim().slice(0, 120),
+        verificationNote: String(verificationNote || designation || '').trim().slice(0, 600),
+      })
+      .onConflictDoUpdate({
+        target: [collegeMemberships.collegeId, collegeMemberships.userId],
+        set: {
+          membershipRole: requestedRole,
+          status: 'pending',
+          department: String(department || profile.department || '').trim().slice(0, 120),
+          verificationNote: String(verificationNote || designation || '').trim().slice(0, 600),
+          updatedAt: new Date(),
+        },
+      });
+
+    // Notify College Admins of this verified college
+    const collegeAdmins = await db
+      .select()
+      .from(collegeMemberships)
+      .where(
+        and(
+          eq(collegeMemberships.collegeId, targetCollegeId),
+          eq(collegeMemberships.membershipRole, 'college_admin'),
+          eq(collegeMemberships.status, 'approved'),
+        ),
+      );
+    for (const ca of collegeAdmins) {
+      await createNotification(
+        ca.userId,
+        'role_request',
+        'New Institutional Role Application',
+        `${profile.fullName} applied for ${requestedRole.replace('_', ' ')} access at ${college.name}.`,
+        '/college-admin/role-requests',
+        { sendEmail: true },
+      );
+    }
+
+    await logAudit({
+      actorId: profile.id,
+      actorEmail: profile.email,
+      actorRole: profile.role,
+      action: 'role_request.submitted',
+      entityType: 'role_request',
+      entityId: created.id,
+      collegeId: targetCollegeId,
+      details: { requestedRole },
+    });
+
+    res.status(201).json({ request: { ...created, collegeName: college.name } });
+  } catch (err) {
+    console.error('POST /api/role-requests failed:', err);
+    res.status(500).json({ error: 'Failed to submit role request' });
   }
 });
 

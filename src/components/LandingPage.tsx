@@ -21,6 +21,7 @@ import { useDemo } from '../context/DemoContext';
 import { DEMO_COLLEGES, DEMO_EVENTS, DEMO_SHOWCASE_PROJECTS } from '../data/demoSampleData';
 import { getDefaultRouteForRole } from '../lib/roleRouting';
 import { CertificateVerifyView } from './CertificateVerifyView';
+import { CampusForgeLogo } from './CampusForgeLogo';
 
 interface LandingPageProps {
   navigate: (route: AppRoute) => void;
@@ -142,12 +143,9 @@ export function LandingPage({ navigate, onOpenAuth }: LandingPageProps) {
               e.preventDefault();
               scrollToSection('home');
             }}
-            className="flex items-center gap-2.5 font-bold text-lg tracking-tight text-[#F8F3FF] whitespace-nowrap shrink-0"
+            className="flex items-center whitespace-nowrap shrink-0"
           >
-            <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#B69CFF] via-[#49264D] to-[#FF7867] text-[#F8F3FF] border border-[#B69CFF]/30 flex items-center justify-center text-xs font-bold shadow-[0_0_20px_rgba(182,156,255,0.28)]">
-              CF
-            </span>
-            <span>CampusForge</span>
+            <CampusForgeLogo size="sm" showTagline={false} />
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#CBBCE3]">
@@ -637,8 +635,8 @@ export function LandingPage({ navigate, onOpenAuth }: LandingPageProps) {
             },
             {
               tag: '06 · Campus Operations',
-              title: 'Institutional Verification & 5-Role RBAC',
-              desc: 'Platform Admin college review, College Admin organizer approvals, audit logs, and CSV analytics exports.',
+              title: 'Institutional Verification & 6-Role RBAC',
+              desc: 'Dedicated dashboards for Students, Faculty Mentors, Event Organizers, Club Coordinators, College Admins, and Platform Admins.',
               icon: Building2,
               route: '/college-admin' as AppRoute,
             },
@@ -666,6 +664,76 @@ export function LandingPage({ navigate, onOpenAuth }: LandingPageProps) {
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* How It Works & Clubs Highlights */}
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-16 border-b border-[#B69CFF]/15 space-y-12">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#B69CFF]">How CampusForge Works</p>
+          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#F8F3FF] mt-1">
+            From Campus Onboarding to Verified Credentials
+          </h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-8">
+            {[
+              {
+                step: 'STEP 01',
+                title: 'Verify Your Campus Identity',
+                desc: 'Students sign up with their college and degree; institutions submit verification credentials and approve Faculty, Event Organizers, and Club Coordinators.',
+              },
+              {
+                step: 'STEP 02',
+                title: 'Publish & Join Opportunities',
+                desc: 'Organizers and clubs create online, offline, or hybrid events with College Admin review, QR tickets, and volunteer shift rosters.',
+              },
+              {
+                step: 'STEP 03',
+                title: 'Build With IdeaForge & Faculty',
+                desc: 'Generate 14-section project blueprints, invite TeamUp teammates, and request Faculty mentorship or academic milestone reviews.',
+              },
+              {
+                step: 'STEP 04',
+                title: 'Check In & Earn PDF Proof',
+                desc: 'Organizers mark attendance via QR pass or roster, unlocking verifiable PDF certificates backed by the public /verify registry.',
+              },
+            ].map((item) => (
+              <div key={item.step} className="rounded-2xl aurora-glass p-5 space-y-2">
+                <div className="text-xs font-mono font-bold text-[#FF7867]">{item.step}</div>
+                <h3 className="text-base font-bold text-[#F8F3FF]">{item.title}</h3>
+                <p className="text-xs text-[#CBBCE3] leading-relaxed">{item.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-2xl aurora-glass p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="max-w-2xl space-y-2">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#FFB477]">
+              <Users className="w-4 h-4" /> Clubs, Societies & Role Workspaces
+            </div>
+            <h3 className="text-xl sm:text-2xl font-bold text-[#F8F3FF]">
+              Dedicated Workspaces for Every Campus Responsibility
+            </h3>
+            <p className="text-sm text-[#CBBCE3] leading-relaxed">
+              Club Coordinators run member rosters and society announcements, Faculty oversee academic classes and student project reviews, and Students can apply for staff roles anytime through the Role Request Center.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => (firebaseUser || isDemoMode ? navigate('/student/clubs') : onOpenAuth('signup'))}
+              className="px-5 py-2.5 rounded-xl border border-[#B69CFF]/30 bg-[#302044]/75 hover:border-[#B69CFF]/60 text-xs sm:text-sm font-semibold text-[#F8F3FF]"
+            >
+              Explore Campus Clubs
+            </button>
+            <button
+              type="button"
+              onClick={() => (firebaseUser ? navigate('/student/role-requests') : onOpenAuth('signup'))}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#B69CFF] to-[#FFB477] text-xs sm:text-sm font-semibold text-[#21152F]"
+            >
+              Apply for Faculty / Organizer
+            </button>
+          </div>
         </div>
       </section>
 
@@ -708,10 +776,7 @@ export function LandingPage({ navigate, onOpenAuth }: LandingPageProps) {
       {/* Footer */}
       <footer className="border-t border-[#B69CFF]/15 bg-[#21152F]/70 backdrop-blur-lg">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div>
-            <div className="font-bold text-base text-[#F8F3FF]">CampusForge</div>
-            <p className="text-xs text-[#CBBCE3] mt-1">Your Campus. Your Ideas. Your Innovation.</p>
-          </div>
+          <CampusForgeLogo size="sm" showTagline />
           <div className="flex flex-wrap items-center gap-6 text-xs font-medium text-[#CBBCE3]">
             <button type="button" onClick={() => navigate('/verify')} className="hover:text-[#F8F3FF]">
               Certificate Registry

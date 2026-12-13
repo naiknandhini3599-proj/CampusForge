@@ -15,6 +15,7 @@ import {
   profiles,
   projects,
   reports,
+  roleRequests,
   studyResources,
   userRoles,
   volunteerAssignments,
@@ -111,6 +112,7 @@ adminRouter.get('/api/admin/overview', requireAuth, requireAdmin, async (_req: A
       allCategories,
       allUserRoles,
       allMemberships,
+      allRoleRequests,
     ] = await Promise.all([
       db.select().from(profiles).orderBy(desc(profiles.createdAt)),
       db.select().from(colleges).orderBy(desc(colleges.createdAt)),
@@ -128,6 +130,7 @@ adminRouter.get('/api/admin/overview', requireAuth, requireAdmin, async (_req: A
       db.select().from(eventCategories).orderBy(eventCategories.sortOrder),
       db.select().from(userRoles).where(eq(userRoles.status, 'active')),
       db.select().from(collegeMemberships).orderBy(desc(collegeMemberships.createdAt)),
+      db.select().from(roleRequests).orderBy(desc(roleRequests.createdAt)),
     ]);
 
     const profileMap = new Map(allUsers.map((u) => [u.id, u]));
@@ -186,6 +189,12 @@ adminRouter.get('/api/admin/overview', requireAuth, requireAdmin, async (_req: A
           userEmail: profileMap.get(m.userId)?.email || '',
           collegeName: collegeMap.get(m.collegeId)?.name || 'College',
         })),
+      roleRequests: allRoleRequests.map((rq) => ({
+        ...rq,
+        applicantName: profileMap.get(rq.userId)?.fullName || 'User',
+        applicantEmail: profileMap.get(rq.userId)?.email || '',
+        collegeName: collegeMap.get(rq.collegeId)?.name || 'College',
+      })),
       users: allUsers.map((u) => {
         const rolesList = Array.from(
           new Set<UserRole>(['student', u.role, ...allUserRoles.filter((ur) => ur.userId === u.id).map((ur) => ur.role)]),
@@ -396,16 +405,24 @@ adminRouter.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, async 
 adminRouter.put('/api/admin/users/:id/roles', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const targetId = Number(req.params['id']);
-    const { roles: requestedRoles, primaryRole, collegeId } = req.body ?? {};
-    const validRoles: UserRole[] = ['student', 'college_organizer', 'club_coordinator', 'college_admin', 'platform_admin'];
+    const { roles: requestedRoles, primaryRole, activeRole, collegeId } = req.body ?? {};
+    const validRoles: UserRole[] = [
+      'student',
+      'faculty',
+      'college_organizer',
+      'club_coordinator',
+      'college_admin',
+      'platform_admin',
+    ];
 
     const normalizedList: UserRole[] = Array.isArray(requestedRoles)
       ? Array.from(new Set<UserRole>(['student', ...requestedRoles.filter((r): r is UserRole => validRoles.includes(r))]))
       : ['student'];
 
+    const resolvedPrimaryInput = primaryRole || activeRole;
     const chosenPrimary: UserRole =
-      primaryRole && normalizedList.includes(primaryRole)
-        ? primaryRole
+      resolvedPrimaryInput && normalizedList.includes(resolvedPrimaryInput)
+        ? resolvedPrimaryInput
         : normalizedList.find((r) => r !== 'student') || 'student';
 
     const existingUser = await db.select().from(profiles).where(eq(profiles.id, targetId)).limit(1);

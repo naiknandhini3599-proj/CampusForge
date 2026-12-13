@@ -8,8 +8,10 @@ import { DEMO_PROFILE_BY_ROLE } from '../data/demoSampleData';
 
 export function ProfileSettingsView({
   navigate,
+  initialTab: _initialTab,
 }: {
   navigate: (route: AppRoute, options?: { replace?: boolean }) => void;
+  initialTab?: 'profile' | 'settings';
 }) {
   const {
     profile,
@@ -29,6 +31,8 @@ export function ProfileSettingsView({
   const [fullName, setFullName] = useState('');
   const [collegeName, setCollegeName] = useState('');
   const [department, setDepartment] = useState('');
+  const [course, setCourse] = useState('');
+  const [studentIdNumber, setStudentIdNumber] = useState('');
   const [academicYear, setAcademicYear] = useState('');
   const [bio, setBio] = useState('');
   const [skillsText, setSkillsText] = useState('');
@@ -89,12 +93,12 @@ export function ProfileSettingsView({
       if (statusRes.ok) {
         const s = await statusRes.json();
         setMyApps(s.memberships || []);
-        setMyCollegeReqs(s.verifications || []);
+        setMyCollegeReqs(s.verificationRequests || s.verifications || []);
       }
     } catch {
       // Non-fatal
     }
-  }, [isDemoMode]);
+  }, [authFetch, isDemoMode]);
 
   useEffect(() => {
     void loadRoleApplications();
@@ -105,6 +109,8 @@ export function ProfileSettingsView({
       setFullName(activeProfile.fullName || '');
       setCollegeName(activeProfile.collegeName || '');
       setDepartment(activeProfile.department || '');
+      setCourse(activeProfile.course || '');
+      setStudentIdNumber(activeProfile.studentIdNumber || '');
       setAcademicYear(activeProfile.academicYear || '');
       setBio(activeProfile.bio || '');
       setSkillsText((activeProfile.skills || []).join(', '));
@@ -155,6 +161,8 @@ export function ProfileSettingsView({
           fullName: fullName.trim(),
           collegeName: collegeName.trim(),
           department: department.trim(),
+          course: course.trim(),
+          studentIdNumber: studentIdNumber.trim(),
           academicYear: academicYear.trim(),
           bio: bio.trim(),
           skills: skillsText
@@ -405,11 +413,31 @@ export function ProfileSettingsView({
             />
           </div>
           <div>
+            <label className="block text-xs font-semibold text-[#F8F3FF] mb-1">Course / Program</label>
+            <input
+              type="text"
+              value={course}
+              onChange={(e) => setCourse(e.target.value)}
+              placeholder="e.g., B.Tech Computer Science"
+              className={inputClass}
+            />
+          </div>
+          <div>
             <label className="block text-xs font-semibold text-[#F8F3FF] mb-1">Academic Year</label>
             <input
               type="text"
               value={academicYear}
               onChange={(e) => setAcademicYear(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#F8F3FF] mb-1">Student / Institutional ID</label>
+            <input
+              type="text"
+              value={studentIdNumber}
+              onChange={(e) => setStudentIdNumber(e.target.value)}
+              placeholder="Optional campus ID"
               className={inputClass}
             />
           </div>
@@ -651,15 +679,24 @@ export function ProfileSettingsView({
       {/* Role Applications & Institutional Onboarding */}
       {!isDemoMode && (
         <div className="rounded-2xl aurora-glass p-6 space-y-6">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#FFB477]">Verified Role Governance</p>
-            <h2 className="text-base font-bold text-[#F8F3FF] mt-0.5 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#B69CFF]" />
-              <span>Role Applications &amp; College Verification</span>
-            </h2>
-            <p className="text-xs text-[#CBBCE3] mt-1">
-              Organizer, Club Coordinator, and College Admin roles are never self-assigned—submit a request below for official approval.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#FFB477]">Verified Role Governance</p>
+              <h2 className="text-base font-bold text-[#F8F3FF] mt-0.5 flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#B69CFF]" />
+                <span>Role Applications &amp; College Verification</span>
+              </h2>
+              <p className="text-xs text-[#CBBCE3] mt-1">
+                Faculty, Event Organizer, Club Coordinator, and College Admin roles are never self-assigned—submit an application for official approval.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/student/role-requests')}
+              className="px-3.5 py-2 rounded-xl border border-[#B69CFF]/30 bg-[#302044] text-xs font-semibold text-[#F8F3FF] hover:border-[#B69CFF]/60"
+            >
+              Open Role Request Center
+            </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

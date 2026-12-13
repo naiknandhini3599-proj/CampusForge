@@ -11,6 +11,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  FIREBASE_ENV_INCOMPLETE,
+  FIREBASE_PROJECT_ID,
   auth,
   authFetch,
   completePasswordReset,
@@ -24,6 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDemo } from '../context/DemoContext';
 import type { AppRoute, CollegeItem, UserProfile } from '../types';
 import { getDefaultRouteForRole } from '../lib/roleRouting';
+import { CampusForgeLogo } from './CampusForgeLogo';
 
 export type AuthMode = 'login' | 'signup' | 'forgot' | 'reset' | 'onboarding';
 
@@ -62,6 +65,8 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
   const [confirmPassword, setConfirmPassword] = useState('');
   const [collegeName, setCollegeName] = useState('');
   const [department, setDepartment] = useState('');
+  const [course, setCourse] = useState('');
+  const [studentIdNumber, setStudentIdNumber] = useState('');
   const [academicYear, setAcademicYear] = useState('2nd Year');
   const [skillsText, setSkillsText] = useState('');
   const [interestsText, setInterestsText] = useState('');
@@ -101,6 +106,8 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
       setFullName(profile.fullName || '');
       setCollegeName(profile.collegeName || '');
       setDepartment(profile.department || '');
+      setCourse(profile.course || '');
+      setStudentIdNumber(profile.studentIdNumber || '');
       setAcademicYear(profile.academicYear || '2nd Year');
       setSkillsText(profile.skills.join(', '));
       setInterestsText(profile.interests.join(', '));
@@ -263,6 +270,8 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
           collegeId: selectedCollegeId > 0 ? selectedCollegeId : undefined,
           collegeName: resolvedCollegeName,
           department: cleanDept,
+          course: course.trim() || cleanDept,
+          studentIdNumber: studentIdNumber.trim(),
           academicYear: academicYear.trim(),
           skills: parseTags(skillsText),
           interests: parseTags(interestsText),
@@ -283,8 +292,8 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
       toast(
         verificationSent
           ? `Account created! Verification email sent to ${cleanEmail}.`
-          : 'Account created and signed in successfully!',
-        'success',
+          : 'Account created and signed in. Verification email was not sent automatically—click Resend Email in the verification banner.',
+        verificationSent ? 'success' : 'info',
       );
       onAuthenticated(getDefaultRouteForRole(synced.role), synced);
     } catch (err: unknown) {
@@ -320,6 +329,8 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
           collegeId: selectedCollegeId > 0 ? selectedCollegeId : undefined,
           collegeName: resolvedCollegeName,
           department: department.trim(),
+          course: course.trim() || department.trim(),
+          studentIdNumber: studentIdNumber.trim(),
           academicYear: academicYear.trim(),
           skills: parseTags(skillsText),
           interests: parseTags(interestsText),
@@ -429,7 +440,9 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
 
         <div className="rounded-2xl aurora-glass-elevated p-6 sm:p-8">
           <div className="mb-6">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#FFB477]">CampusForge Access</span>
+            <div className="mb-3">
+              <CampusForgeLogo variant="full" size="sm" showTagline />
+            </div>
             <h1 className="text-2xl font-bold text-[#F8F3FF] mt-1">
               {mode === 'login' && 'Sign in to your campus workspace'}
               {mode === 'signup' && 'Student Registration'}
@@ -456,6 +469,18 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
             </div>
           )}
 
+          {FIREBASE_ENV_INCOMPLETE && (
+            <div className="mb-4 rounded-xl bg-[#49264D]/80 border border-[#FFB477]/45 px-4 py-3 text-xs text-[#FFB477] space-y-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                Incomplete Firebase Environment Configuration
+              </p>
+              <p className="text-[#F8F3FF]/90 leading-relaxed">
+                Partial <code className="text-[#FFB477]">VITE_FIREBASE_*</code> variables were detected without a valid API Key and App ID. Complete <code className="text-[#FFB477]">VITE_FIREBASE_API_KEY</code> and <code className="text-[#FFB477]">VITE_FIREBASE_APP_ID</code> for project <code className="text-[#FFB477]">campusforge-5a092</code>.
+              </p>
+            </div>
+          )}
+
           {providerDisabledNotice && (
             <div className="mb-4 rounded-xl bg-[#49264D]/80 border border-[#FFB477]/45 px-4 py-3 text-xs text-[#FFB477] space-y-1.5">
               <p className="font-semibold flex items-center gap-1.5">
@@ -463,7 +488,7 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
                 Firebase Console Configuration Required
               </p>
               <p className="text-[#F8F3FF]/90 leading-relaxed">
-                Open Firebase Console &rarr; project <code className="text-[#FFB477]">mercurial-argon-f4cnq</code> &rarr;{' '}
+                Open Firebase Console &rarr; project <code className="text-[#FFB477]">{FIREBASE_PROJECT_ID}</code> &rarr;{' '}
                 <strong>Authentication &rarr; Sign-in method &rarr; Email/Password</strong> and toggle{' '}
                 <strong>Enable</strong> ON.
               </p>
@@ -702,13 +727,13 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
                 </div>
                 {mode === 'signup' ? (
                   <div>
-                    <label className="block text-xs font-semibold text-[#F8F3FF] mb-1.5">Course / Department</label>
+                    <label className="block text-xs font-semibold text-[#F8F3FF] mb-1.5">Department</label>
                     <input
                       type="text"
                       required
                       value={department}
                       onChange={(e) => setDepartment(e.target.value)}
-                      placeholder="B.Tech Computer Science"
+                      placeholder="Computer Engineering"
                       className={INPUT_CLS}
                     />
                   </div>
@@ -728,6 +753,30 @@ export function AuthView({ initialMode, onBackToLanding, onAuthenticated }: Auth
                     </select>
                   </div>
                 )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-[#F8F3FF] mb-1.5">Course / Degree</label>
+                  <input
+                    type="text"
+                    required
+                    value={course}
+                    onChange={(e) => setCourse(e.target.value)}
+                    placeholder="B.Tech Computer Science"
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#F8F3FF] mb-1.5">Student ID (optional)</label>
+                  <input
+                    type="text"
+                    value={studentIdNumber}
+                    onChange={(e) => setStudentIdNumber(e.target.value)}
+                    placeholder="e.g., CS2026-042"
+                    className={INPUT_CLS}
+                  />
+                </div>
               </div>
 
               {mode === 'signup' && (

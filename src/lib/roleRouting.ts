@@ -90,9 +90,22 @@ export const ALL_VALID_ROUTES: AppRoute[] = [
   '/student/studyhub',
   '/student/certificates',
   '/student/saved',
+  '/student/role-requests',
   '/student/notifications',
   '/student/profile',
   '/student/settings',
+  '/faculty/dashboard',
+  '/faculty/classes',
+  '/faculty/students',
+  '/faculty/supervision',
+  '/faculty/reviews',
+  '/faculty/announcements',
+  '/faculty/mentorship',
+  '/faculty/events',
+  '/faculty/performance',
+  '/faculty/notifications',
+  '/faculty/profile',
+  '/faculty/settings',
   '/organizer/dashboard',
   '/organizer/events/create',
   '/organizer/events',
@@ -126,6 +139,9 @@ export const ALL_VALID_ROUTES: AppRoute[] = [
   '/college-admin/dashboard',
   '/college-admin/profile',
   '/college-admin/verification',
+  '/college-admin/students',
+  '/college-admin/faculty',
+  '/college-admin/role-requests',
   '/college-admin/organizers',
   '/college-admin/applications',
   '/college-admin/permissions',
@@ -184,6 +200,7 @@ export const ROLE_WORKSPACE_META: Record<UserRole, RoleWorkspaceMeta> = {
       { route: '/student/studyhub', label: 'StudyHub', icon: BookOpen },
       { route: '/student/certificates', label: 'My Certificates', icon: Award },
       { route: '/student/saved', label: 'Saved Items', icon: Bookmark },
+      { route: '/student/role-requests', label: 'Role Applications', icon: KeyRound },
       { route: '/student/notifications', label: 'Notifications', icon: Bell },
       { route: '/student/profile', label: 'My Profile', icon: User },
       { route: '/student/settings', label: 'Settings', icon: Settings },
@@ -194,6 +211,37 @@ export const ROLE_WORKSPACE_META: Record<UserRole, RoleWorkspaceMeta> = {
       { route: '/student/volunteering', label: 'Volunteer', icon: HandHeart },
       { route: '/student/ideaforge', label: 'IdeaForge', icon: Lightbulb },
       { route: '/student/certificates', label: 'Certs', icon: Award },
+    ],
+  },
+  faculty: {
+    role: 'faculty',
+    label: 'Faculty',
+    workspaceSubtitle: 'Academic Mentorship & Project Supervision',
+    defaultRoute: '/faculty/dashboard',
+    profileRoute: '/faculty/profile',
+    settingsRoute: '/faculty/settings',
+    notificationsRoute: '/faculty/notifications',
+    quickAction: { label: 'Review Projects', route: '/faculty/supervision', icon: FolderKanban },
+    navItems: [
+      { route: '/faculty/dashboard', label: 'Faculty Dashboard', icon: LayoutDashboard },
+      { route: '/faculty/classes', label: 'My Classes & Batches', icon: GraduationCap },
+      { route: '/faculty/students', label: 'Student Directory', icon: Users },
+      { route: '/faculty/supervision', label: 'Project Supervision', icon: FolderKanban },
+      { route: '/faculty/reviews', label: 'Student Reviews', icon: ClipboardCheck },
+      { route: '/faculty/mentorship', label: 'Mentorship Requests', icon: HandHeart },
+      { route: '/faculty/announcements', label: 'Academic Notices', icon: Megaphone },
+      { route: '/faculty/events', label: 'Assigned Events', icon: Calendar },
+      { route: '/faculty/performance', label: 'Student Performance', icon: BarChart3 },
+      { route: '/faculty/notifications', label: 'Notifications', icon: Bell },
+      { route: '/faculty/profile', label: 'Faculty Profile', icon: User },
+      { route: '/faculty/settings', label: 'Settings', icon: Settings },
+    ],
+    mobileTabs: [
+      { route: '/faculty/dashboard', label: 'Home', icon: LayoutDashboard },
+      { route: '/faculty/supervision', label: 'Projects', icon: FolderKanban },
+      { route: '/faculty/mentorship', label: 'Mentor', icon: HandHeart },
+      { route: '/faculty/classes', label: 'Classes', icon: GraduationCap },
+      { route: '/faculty/performance', label: 'Analytics', icon: BarChart3 },
     ],
   },
   college_organizer: {
@@ -276,11 +324,14 @@ export const ROLE_WORKSPACE_META: Record<UserRole, RoleWorkspaceMeta> = {
       { route: '/college-admin/dashboard', label: 'College Dashboard', icon: LayoutDashboard },
       { route: '/college-admin/profile', label: 'College Profile', icon: Building2 },
       { route: '/college-admin/verification', label: 'Verification Status', icon: ShieldCheck },
+      { route: '/college-admin/students', label: 'Students', icon: Users },
+      { route: '/college-admin/faculty', label: 'Faculty', icon: GraduationCap },
+      { route: '/college-admin/role-requests', label: 'Role Requests', icon: KeyRound },
       { route: '/college-admin/organizers', label: 'Verified Organizers', icon: UserCheck },
       { route: '/college-admin/applications', label: 'Organizer Applications', icon: ClipboardCheck },
       { route: '/college-admin/permissions', label: 'Permissions Management', icon: KeyRound },
-      { route: '/college-admin/coordinators', label: 'Club Coordinators', icon: GraduationCap },
-      { route: '/college-admin/clubs', label: 'Clubs Directory', icon: Users },
+      { route: '/college-admin/coordinators', label: 'Club Coordinators', icon: Users },
+      { route: '/college-admin/clubs', label: 'Clubs Directory', icon: Compass },
       { route: '/college-admin/events', label: 'College Events', icon: Calendar },
       { route: '/college-admin/approvals', label: 'Event Approval Queue', icon: CheckSquare },
       { route: '/college-admin/announcements', label: 'College Announcements', icon: Megaphone },
@@ -358,6 +409,7 @@ export function normalizeLegacyRoute(route: AppRoute, activeRole: UserRole): App
 
 export function getRequiredRoleForRoute(route: AppRoute): UserRole | null {
   if (route.startsWith('/student/')) return 'student';
+  if (route.startsWith('/faculty/')) return 'faculty';
   if (route.startsWith('/organizer/')) return 'college_organizer';
   if (route.startsWith('/club/')) return 'club_coordinator';
   if (route.startsWith('/college-admin/')) return 'college_admin';
@@ -369,6 +421,9 @@ export function canRoleAccessRoute(activeRole: UserRole, _authorizedRoles: UserR
   if (route === '/' || route === '/auth' || route === '/verify') return true;
   if (route.startsWith('/student/')) {
     return activeRole === 'student';
+  }
+  if (route.startsWith('/faculty/')) {
+    return activeRole === 'faculty';
   }
   if (route.startsWith('/organizer/')) {
     return activeRole === 'college_organizer';

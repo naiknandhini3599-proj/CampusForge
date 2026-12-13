@@ -13,9 +13,11 @@ import {
   eventProposals,
   eventRegistrations,
   events,
+  facultyEventAssignments,
   organizerPermissions,
   profiles,
   reports,
+  roleRequests,
   userRoles,
 } from '../db/schema.ts';
 import {
@@ -285,6 +287,10 @@ collegesRouter.get(
         res.json({
           college: null,
           memberships: [],
+          students: [],
+          faculty: [],
+          roleRequests: [],
+          facultyEventAssignments: [],
           permissions: [],
           events: [],
           clubs: [],
@@ -315,6 +321,8 @@ collegesRouter.get(
         allRegs,
         allAtt,
         allProfiles,
+        roleRequestRows,
+        facultyAssignmentRows,
       ] = await Promise.all([
         db.select().from(colleges).where(eq(colleges.id, requestedCollegeId)).limit(1),
         db
@@ -345,14 +353,62 @@ collegesRouter.get(
         db.select().from(eventRegistrations),
         db.select().from(eventAttendance),
         db.select().from(profiles),
+        db
+          .select()
+          .from(roleRequests)
+          .where(eq(roleRequests.collegeId, requestedCollegeId))
+          .orderBy(desc(roleRequests.createdAt)),
+        db
+          .select()
+          .from(facultyEventAssignments)
+          .where(eq(facultyEventAssignments.collegeId, requestedCollegeId)),
       ]);
 
       const profileMap = new Map(allProfiles.map((p) => [p.id, p]));
       const permMap = new Map(permRows.map((pm) => [pm.userId, pm]));
       const clubMap = new Map(clubRows.map((c) => [c.id, c]));
 
+      const collegeUsers = allProfiles.filter((p) => p.collegeId === requestedCollegeId);
+      const facultyMemberIds = new Set(
+        memRows.filter((m) => m.membershipRole === 'faculty' && m.status === 'approved').map((m) => m.userId),
+      );
+      const students = collegeUsers
+        .filter((u) => u.role === 'student' || memRows.some((m) => m.userId === u.id && m.membershipRole === 'student'))
+        .map((u) => ({
+          id: u.id,
+          fullName: u.fullName,
+          email: u.email,
+          department: u.department,
+          course: u.course,
+          academicYear: u.academicYear,
+          studentIdNumber: u.studentIdNumber,
+          accountStatus: u.accountStatus,
+          createdAt: u.createdAt,
+        }));
+      const faculty = collegeUsers
+        .filter((u) => u.role === 'faculty' || facultyMemberIds.has(u.id))
+        .map((u) => ({
+          id: u.id,
+          fullName: u.fullName,
+          email: u.email,
+          department: u.department,
+          accountStatus: u.accountStatus,
+          createdAt: u.createdAt,
+        }));
+
       res.json({
         college: collegeRows[0] || null,
+        students,
+        faculty,
+        roleRequests: roleRequestRows.map((rq) => ({
+          ...rq,
+          applicantName: profileMap.get(rq.userId)?.fullName || 'Applicant',
+          applicantEmail: profileMap.get(rq.userId)?.email || '',
+        })),
+        facultyEventAssignments: facultyAssignmentRows.map((fa) => ({
+          ...fa,
+          facultyName: profileMap.get(fa.facultyId)?.fullName || 'Faculty',
+        })),
         memberships: memRows.map((m) => {
           const u = profileMap.get(m.userId);
           return {
@@ -983,6 +1039,297 @@ collegesRouter.put(
     } catch (err) {
       console.error('PUT /api/college-admin/profile failed:', err);
       res.status(500).json({ error: 'Failed to update college profile' });
+    }
+  },
+);
+
+// College Admin approves or rejects roleRequests (Faculty / Organizer / Club Coordinator)
+collegesRouter.patch(
+  '/api/college-admin/role-requests/:id',
+  requireAuth,
+  requireRole('college_admin', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const requestId = Number(req.params['id']);
+      const { status, reviewNotes } = req.body ?? {};
+      if (!['approved', 'rejected'].includes(status)) {
+        res.status(400).json({ error: 'Invalid role request decision' });
+        return;
+      }
+
+      const rows = await db.select().from(roleRequests).where(eq(roleRequests.id, requestId)).limit(1);
+      const roleReq = rows[0];
+      if (!roleReq) {
+        res.status(404).json({ error: 'Role request not found' });
+        return;
+      }
+
+      const allowed = await isCollegeAdminFor(req.profile!, roleReq.collegeId);
+      if (!allowed) {
+        res.status(403).json({ error: 'Forbidden: Not authorized for this college' });
+        return;
+      }
+
+      const [updated] = await db
+        .update(roleRequests)
+        .set({
+          status,
+          reviewerId: req.profile!.id,
+          reviewNotes: typeof reviewNotes === 'string' ? reviewNotes.trim().slice(0, 600) : '',
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(roleRequests.id, requestId))
+        .returning();
+
+      const colRows = await db.select().from(colleges).where(eq(colleges.id, roleReq.collegeId)).limit(1);
+      const collegeName = colRows[0]?.name || 'your college';
+
+      if (status === 'approved') {
+        const targetUserRows = await db.select().from(profiles).where(eq(profiles.id, roleReq.userId)).limit(1);
+        const targetUser = targetUserRows[0];
+        if (targetUser && normalizeRole(targetUser.role) !== 'platform_admin') {
+          await db
+            .update(profiles)
+            .set({
+              role: roleReq.requestedRole as 'faculty' | 'college_organizer' | 'club_coordinator',
+              collegeId: roleReq.collegeId,
+              collegeName,
+              department: roleReq.department || targetUser.department,
+              updatedAt: new Date(),
+            })
+            .where(eq(profiles.id, roleReq.userId));
+        }
+
+        await db
+          .insert(collegeMemberships)
+          .values({
+            collegeId: roleReq.collegeId,
+            userId: roleReq.userId,
+            membershipRole: roleReq.requestedRole,
+            status: 'approved',
+            department: roleReq.department,
+            verificationNote: roleReq.verificationNote,
+            approvedBy: req.profile!.id,
+            approvedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: [collegeMemberships.collegeId, collegeMemberships.userId],
+            set: {
+              membershipRole: roleReq.requestedRole,
+              status: 'approved',
+              approvedBy: req.profile!.id,
+              approvedAt: new Date(),
+              updatedAt: new Date(),
+            },
+          });
+
+        await db
+          .insert(userRoles)
+          .values({
+            userId: roleReq.userId,
+            role: roleReq.requestedRole as 'faculty' | 'college_organizer' | 'club_coordinator',
+            collegeId: roleReq.collegeId,
+            status: 'active',
+            grantedBy: req.profile!.id,
+          })
+          .onConflictDoUpdate({
+            target: [userRoles.userId, userRoles.role],
+            set: {
+              status: 'active',
+              collegeId: roleReq.collegeId,
+              grantedBy: req.profile!.id,
+              updatedAt: new Date(),
+            },
+          });
+
+        if (roleReq.requestedRole === 'college_organizer' || roleReq.requestedRole === 'club_coordinator') {
+          await db
+            .insert(organizerPermissions)
+            .values({
+              userId: roleReq.userId,
+              collegeId: roleReq.collegeId,
+              canCreateEvents: true,
+              canPublishDirectly: false,
+              canManageVolunteers: true,
+              canIssueCertificates: roleReq.requestedRole === 'college_organizer',
+              canManageClubs: false,
+              canVerifyAttendance: true,
+              isFacultyCoordinator: false,
+              grantedBy: req.profile!.id,
+              status: 'active',
+            })
+            .onConflictDoUpdate({
+              target: [organizerPermissions.userId, organizerPermissions.collegeId],
+              set: { status: 'active', grantedBy: req.profile!.id, updatedAt: new Date() },
+            });
+        }
+      } else {
+        await db
+          .update(collegeMemberships)
+          .set({ status: 'rejected', updatedAt: new Date() })
+          .where(
+            and(
+              eq(collegeMemberships.collegeId, roleReq.collegeId),
+              eq(collegeMemberships.userId, roleReq.userId),
+              eq(collegeMemberships.membershipRole, roleReq.requestedRole),
+            ),
+          );
+      }
+
+      const nextLink =
+        roleReq.requestedRole === 'faculty'
+          ? '/faculty/dashboard'
+          : roleReq.requestedRole === 'college_organizer'
+            ? '/organizer/dashboard'
+            : '/club/dashboard';
+
+      await createNotification(
+        roleReq.userId,
+        'role_request_decision',
+        `Role Application ${status === 'approved' ? 'Approved' : 'Declined'}`,
+        `Your application for ${roleReq.requestedRole.replace('_', ' ')} at ${collegeName} was ${status}.`,
+        status === 'approved' ? nextLink : '/student/role-requests',
+        { sendEmail: true },
+      );
+
+      await logAudit({
+        actorId: req.profile!.id,
+        actorEmail: req.profile!.email,
+        actorRole: req.profile!.role,
+        action: `role_request.${status}`,
+        entityType: 'role_request',
+        entityId: requestId,
+        collegeId: roleReq.collegeId,
+        details: { userId: roleReq.userId, requestedRole: roleReq.requestedRole },
+      });
+
+      res.json({ request: updated });
+    } catch (err) {
+      console.error('PATCH /api/college-admin/role-requests/:id failed:', err);
+      res.status(500).json({ error: 'Failed to process role request' });
+    }
+  },
+);
+
+// Assign a verified Faculty member to advise/oversee a college event
+collegesRouter.post(
+  '/api/college-admin/faculty-events',
+  requireAuth,
+  requireRole('college_admin', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const { eventId, facultyId, roleLabel } = req.body ?? {};
+      const evId = Number(eventId);
+      const facId = Number(facultyId);
+      if (!Number.isInteger(evId) || !Number.isInteger(facId)) {
+        res.status(400).json({ error: 'Valid eventId and facultyId are required' });
+        return;
+      }
+
+      const evRows = await db.select().from(events).where(eq(events.id, evId)).limit(1);
+      const ev = evRows[0];
+      if (!ev || !ev.collegeId) {
+        res.status(404).json({ error: 'College event not found' });
+        return;
+      }
+
+      const allowed = await isCollegeAdminFor(req.profile!, ev.collegeId);
+      if (!allowed) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      const facRows = await db.select().from(profiles).where(eq(profiles.id, facId)).limit(1);
+      if (!facRows[0] || facRows[0].collegeId !== ev.collegeId) {
+        res.status(400).json({ error: 'Faculty member must belong to the same verified college.' });
+        return;
+      }
+
+      const [assignment] = await db
+        .insert(facultyEventAssignments)
+        .values({
+          eventId: evId,
+          facultyId: facId,
+          collegeId: ev.collegeId,
+          roleLabel: String(roleLabel || 'Faculty Advisor').trim().slice(0, 80),
+          assignedBy: req.profile!.id,
+        })
+        .onConflictDoUpdate({
+          target: [facultyEventAssignments.eventId, facultyEventAssignments.facultyId],
+          set: { roleLabel: String(roleLabel || 'Faculty Advisor').trim().slice(0, 80), assignedBy: req.profile!.id },
+        })
+        .returning();
+
+      await createNotification(
+        facId,
+        'event_assignment',
+        'Assigned as Faculty Advisor',
+        `You were assigned as ${assignment.roleLabel} for "${ev.title}".`,
+        '/faculty/events',
+        { sendEmail: true },
+      );
+
+      res.status(201).json({ assignment });
+    } catch (err) {
+      console.error('POST /api/college-admin/faculty-events failed:', err);
+      res.status(500).json({ error: 'Failed to assign faculty to event' });
+    }
+  },
+);
+
+// College Admin can activate/suspend student or faculty accounts belonging to own verified college
+collegesRouter.patch(
+  '/api/college-admin/users/:userId/status',
+  requireAuth,
+  requireRole('college_admin', 'platform_admin'),
+  async (req: AuthRequest, res) => {
+    try {
+      const targetUserId = Number(req.params['userId']);
+      const { accountStatus } = req.body ?? {};
+      if (!['active', 'suspended'].includes(accountStatus)) {
+        res.status(400).json({ error: 'Invalid accountStatus' });
+        return;
+      }
+
+      const targetRows = await db.select().from(profiles).where(eq(profiles.id, targetUserId)).limit(1);
+      const target = targetRows[0];
+      if (!target || !target.collegeId) {
+        res.status(404).json({ error: 'College member not found' });
+        return;
+      }
+
+      const allowed = await isCollegeAdminFor(req.profile!, target.collegeId);
+      if (!allowed) {
+        res.status(403).json({ error: 'Forbidden: You can only manage users within your verified college.' });
+        return;
+      }
+      if (normalizeRole(target.role) === 'platform_admin' || target.id === req.profile!.id) {
+        res.status(400).json({ error: 'Cannot change status of your own account or a Platform Admin.' });
+        return;
+      }
+
+      const [updated] = await db
+        .update(profiles)
+        .set({ accountStatus, updatedAt: new Date() })
+        .where(eq(profiles.id, targetUserId))
+        .returning();
+
+      await logAudit({
+        actorId: req.profile!.id,
+        actorEmail: req.profile!.email,
+        actorRole: req.profile!.role,
+        action: `college_admin.user_${accountStatus}`,
+        entityType: 'profile',
+        entityId: targetUserId,
+        collegeId: target.collegeId,
+        details: { email: target.email },
+      });
+
+      res.json({ user: updated });
+    } catch (err) {
+      console.error('PATCH /api/college-admin/users/:userId/status failed:', err);
+      res.status(500).json({ error: 'Failed to update member status' });
     }
   },
 );

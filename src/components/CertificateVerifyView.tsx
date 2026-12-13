@@ -13,6 +13,7 @@ import {
 import type { AppRoute } from '../types';
 import { useDemo } from '../context/DemoContext';
 import { DEMO_CERTIFICATES } from '../data/demoSampleData';
+import { CampusForgeLogo } from './CampusForgeLogo';
 
 interface VerificationPayload {
   valid: boolean;
@@ -269,13 +270,10 @@ export function CertificateVerifyView({
       <header className="border-b border-[#B69CFF]/15 bg-[#21152F]/80 backdrop-blur-xl">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#B69CFF] via-[#49264D] to-[#FF7867] text-[#F8F3FF] font-bold flex items-center justify-center text-sm border border-[#B69CFF]/30">
-              CF
-            </div>
-            <div>
-              <span className="font-bold text-base tracking-tight text-[#F8F3FF]">CampusForge</span>
-              <span className="ml-2 text-xs text-[#CBBCE3]">Credential Registry</span>
-            </div>
+            <CampusForgeLogo variant="full" size="sm" />
+            <span className="hidden sm:inline text-xs text-[#CBBCE3] border-l border-[#B69CFF]/20 pl-3">
+              Credential Registry
+            </span>
           </div>
           {navigate && (
             <button

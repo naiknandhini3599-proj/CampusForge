@@ -12,6 +12,7 @@ import {
 
 export type UserRole =
   | 'student'
+  | 'faculty'
   | 'college_organizer'
   | 'club_coordinator'
   | 'college_admin'
@@ -113,6 +114,7 @@ export const profiles = pgTable(
     collegeId: integer('college_id').references(() => colleges.id, { onDelete: 'set null' }),
     collegeName: text('college_name').notNull().default(''),
     department: text('department').notNull().default(''),
+    course: text('course').notNull().default(''),
     academicYear: text('academic_year').notNull().default(''),
     studentIdNumber: text('student_id_number').notNull().default(''),
     bio: text('bio').notNull().default(''),
@@ -930,3 +932,131 @@ export const userSettings = pgTable('user_settings', {
   showCollegePublicly: boolean('show_college_publicly').notNull().default(true),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+export const roleRequests = pgTable(
+  'role_requests',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    requestedRole: text('requested_role').notNull(), // faculty | college_organizer | club_coordinator
+    department: text('department').notNull().default(''),
+    designation: text('designation').notNull().default(''),
+    academicId: text('academic_id').notNull().default(''),
+    verificationNote: text('verification_note').notNull().default(''),
+    documentFileId: integer('document_file_id').references(() => uploadedFiles.id, { onDelete: 'set null' }),
+    documentName: text('document_name').notNull().default(''),
+    status: text('status').notNull().default('pending'), // pending | approved | rejected
+    reviewerId: integer('reviewer_id').references(() => profiles.id, { onDelete: 'set null' }),
+    reviewNotes: text('review_notes').notNull().default(''),
+    reviewedAt: timestamp('reviewed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('role_requests_user_idx').on(table.userId),
+    index('role_requests_college_idx').on(table.collegeId),
+    index('role_requests_status_idx').on(table.status),
+  ],
+);
+
+export const facultyClasses = pgTable(
+  'faculty_classes',
+  {
+    id: serial('id').primaryKey(),
+    facultyId: integer('faculty_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    className: text('class_name').notNull(),
+    courseCode: text('course_code').notNull().default(''),
+    department: text('department').notNull().default(''),
+    semester: text('semester').notNull().default(''),
+    scheduleText: text('schedule_text').notNull().default(''),
+    roomOrLink: text('room_or_link').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('faculty_classes_faculty_idx').on(table.facultyId), index('faculty_classes_college_idx').on(table.collegeId)],
+);
+
+export const facultyProjectReviews = pgTable(
+  'faculty_project_reviews',
+  {
+    id: serial('id').primaryKey(),
+    projectId: integer('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    facultyId: integer('faculty_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    rating: integer('rating').notNull().default(4),
+    milestoneStatus: text('milestone_status').notNull().default('Reviewed'), // Reviewed | Approved | Needs Revision
+    feedback: text('feedback').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('faculty_project_reviews_unique_idx').on(table.projectId, table.facultyId),
+    index('faculty_project_reviews_college_idx').on(table.collegeId),
+  ],
+);
+
+export const facultyMentorshipRequests = pgTable(
+  'faculty_mentorship_requests',
+  {
+    id: serial('id').primaryKey(),
+    studentId: integer('student_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    facultyId: integer('faculty_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    projectId: integer('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    topic: text('topic').notNull(),
+    message: text('message').notNull().default(''),
+    status: text('status').notNull().default('pending'), // pending | accepted | declined | completed
+    responseNotes: text('response_notes').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('faculty_mentorship_faculty_idx').on(table.facultyId),
+    index('faculty_mentorship_student_idx').on(table.studentId),
+  ],
+);
+
+export const facultyEventAssignments = pgTable(
+  'faculty_event_assignments',
+  {
+    id: serial('id').primaryKey(),
+    eventId: integer('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    facultyId: integer('faculty_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    collegeId: integer('college_id')
+      .notNull()
+      .references(() => colleges.id, { onDelete: 'cascade' }),
+    roleLabel: text('role_label').notNull().default('Faculty Advisor'),
+    assignedBy: integer('assigned_by').references(() => profiles.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('faculty_event_assignments_unique_idx').on(table.eventId, table.facultyId),
+    index('faculty_event_assignments_faculty_idx').on(table.facultyId),
+  ],
+);

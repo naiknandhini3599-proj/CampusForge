@@ -31,6 +31,9 @@ import { OrganizerDashboard, type OrganizerSection } from './components/Organize
 import { ClubCoordinatorDashboard, type ClubSection } from './components/ClubCoordinatorDashboard';
 import { CollegeAdminDashboard, type CollegeAdminSection } from './components/CollegeAdminDashboard';
 import { AdminDashboard, type PlatformAdminSection } from './components/AdminDashboard';
+import { FacultyDashboard } from './components/FacultyDashboard';
+import { RoleRequestCenter } from './components/RoleRequestCenter';
+import { CampusForgeMark } from './components/CampusForgeLogo';
 import { AuroraBackground } from './components/AuroraBackground';
 
 function isPublicRoute(path: AppRoute): boolean {
@@ -74,10 +77,44 @@ const CLUB_ROUTE_SECTIONS: Partial<Record<AppRoute, ClubSection>> = {
   '/club/reports': 'reports',
 };
 
+const FACULTY_ROUTE_SECTIONS: Partial<
+  Record<
+    AppRoute,
+    | 'dashboard'
+    | 'classes'
+    | 'students'
+    | 'supervision'
+    | 'reviews'
+    | 'mentorship'
+    | 'announcements'
+    | 'events'
+    | 'performance'
+    | 'notifications'
+    | 'profile'
+    | 'settings'
+  >
+> = {
+  '/faculty/dashboard': 'dashboard',
+  '/faculty/classes': 'classes',
+  '/faculty/students': 'students',
+  '/faculty/supervision': 'supervision',
+  '/faculty/reviews': 'reviews',
+  '/faculty/mentorship': 'mentorship',
+  '/faculty/announcements': 'announcements',
+  '/faculty/events': 'events',
+  '/faculty/performance': 'performance',
+  '/faculty/notifications': 'notifications',
+  '/faculty/profile': 'profile',
+  '/faculty/settings': 'settings',
+};
+
 const COLLEGE_ADMIN_ROUTE_SECTIONS: Partial<Record<AppRoute, CollegeAdminSection>> = {
   '/college-admin/dashboard': 'dashboard',
   '/college-admin/profile': 'profile',
   '/college-admin/verification': 'verification',
+  '/college-admin/students': 'students',
+  '/college-admin/faculty': 'faculty',
+  '/college-admin/role-requests': 'role-requests',
   '/college-admin/organizers': 'organizers',
   '/college-admin/applications': 'applications',
   '/college-admin/permissions': 'permissions',
@@ -210,9 +247,7 @@ function CampusForgeRouter() {
       <div className="min-h-screen relative flex items-center justify-center">
         <AuroraBackground />
         <div className="text-center space-y-3 aurora-glass px-8 py-6 rounded-2xl">
-          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#B69CFF] via-[#FF7867] to-[#FFB477] text-[#21152F] font-bold flex items-center justify-center mx-auto shadow-lg">
-            CF
-          </div>
+          <CampusForgeMark size="lg" className="mx-auto" />
           <p className="text-xs font-medium text-[#CBBCE3]">Restoring your CampusForge session...</p>
         </div>
       </div>
@@ -281,6 +316,7 @@ function CampusForgeRouter() {
     requiredRoleForRoute !== activeRole &&
     effectiveAuthorizedRoles.includes(requiredRoleForRoute as UserRole);
 
+  const facultySection = FACULTY_ROUTE_SECTIONS[resolvedRoute];
   const organizerSection = ORGANIZER_ROUTE_SECTIONS[resolvedRoute];
   const clubSection = CLUB_ROUTE_SECTIONS[resolvedRoute];
   const collegeAdminSection = COLLEGE_ADMIN_ROUTE_SECTIONS[resolvedRoute];
@@ -365,10 +401,12 @@ function CampusForgeRouter() {
             {resolvedRoute === '/student/showcase' && <ProjectShowcase />}
             {resolvedRoute === '/student/studyhub' && <StudyHub />}
             {resolvedRoute === '/student/certificates' && <CertificatesWallet navigate={navigate} />}
+            {resolvedRoute === '/student/role-requests' && <RoleRequestCenter />}
 
             {isNotificationsRoute && <NotificationsView navigate={navigate} />}
             {isProfileOrSettingsRoute && <ProfileSettingsView navigate={navigate} />}
 
+            {facultySection && <FacultyDashboard section={facultySection} navigate={navigate} />}
             {organizerSection && <OrganizerDashboard section={organizerSection} navigate={navigate} />}
             {clubSection && <ClubCoordinatorDashboard section={clubSection} navigate={navigate} />}
             {collegeAdminSection && <CollegeAdminDashboard section={collegeAdminSection} navigate={navigate} />}

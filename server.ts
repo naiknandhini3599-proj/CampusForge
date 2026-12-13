@@ -3,12 +3,18 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import { ensureSystemTaxonomy } from './src/db/seed.ts';
-import { getEmailConfigSummary, verifySmtpConnection } from './src/services/email.ts';
+import {
+  ADMIN_FIREBASE_CONFIG_SOURCE,
+  ADMIN_FIREBASE_PROJECT_ID,
+  HAS_COMPLETE_FIREBASE_ENV,
+} from './src/lib/firebase-admin.ts';
+import { getEmailConfigSummary } from './src/services/email.ts';
 import { collegesRouter } from './src/routes/colleges.ts';
 import { eventsAndOperationsRouter } from './src/routes/eventsAndOperations.ts';
 import { volunteersAndCertificatesRouter } from './src/routes/volunteersAndCertificates.ts';
 import { workspaceRouter } from './src/routes/workspace.ts';
 import { adminRouter } from './src/routes/admin.ts';
+import { facultyRouter } from './src/routes/faculty.ts';
 
 const app = express();
 const PORT = Number(process.env['PORT'] || 3000);
@@ -22,7 +28,15 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'CampusForge API',
-    smtp: {
+    firebase: {
+      projectId: ADMIN_FIREBASE_PROJECT_ID,
+      configuredFrom: ADMIN_FIREBASE_CONFIG_SOURCE,
+      completeEnvConfig: HAS_COMPLETE_FIREBASE_ENV,
+      authEmailProvider: 'Firebase Authentication (HTTPS)',
+    },
+    email: {
+      provider: email.provider,
+      transportMode: email.transportMode,
       configured: email.configured,
       verified: email.verified,
       status: email.status,
@@ -39,12 +53,11 @@ app.use(eventsAndOperationsRouter);
 app.use(volunteersAndCertificatesRouter);
 app.use(workspaceRouter);
 app.use(adminRouter);
+app.use(facultyRouter);
 
 async function startServer() {
   // Ensure static system roles & 14 official event categories (zero fake user/college/event data)
   void ensureSystemTaxonomy();
-  // Verify SMTP configuration on startup (never exposes or logs credentials)
-  void verifySmtpConnection();
 
   const httpServer = http.createServer(app);
 
@@ -62,6 +75,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ error: 'API endpoint not found' });
+    });
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {

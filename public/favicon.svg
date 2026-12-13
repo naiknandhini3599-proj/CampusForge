@@ -1,0 +1,23 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#302044" />
+      <stop offset="100%" stop-color="#21152F" />
+    </linearGradient>
+    <linearGradient id="arc" x1="12" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B69CFF" />
+      <stop offset="55%" stop-color="#FF7867" />
+      <stop offset="100%" stop-color="#FFB477" />
+    </linearGradient>
+    <linearGradient id="pillars" x1="26" y1="22" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8F3FF" />
+      <stop offset="100%" stop-color="#B69CFF" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#B69CFF" stroke-opacity="0.35" stroke-width="2" />
+  <path d="M43 18.5L36.5 13H23L13 23V41L23 51H36.5L43 45.5" stroke="url(#arc)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="26" y="31" width="5" height="11" rx="1.6" fill="url(#pillars)" />
+  <rect x="33.5" y="25" width="5" height="17" rx="1.6" fill="url(#pillars)" />
+  <path d="M24 44.5H41" stroke="#B69CFF" stroke-width="2.4" stroke-linecap="round" stroke-opacity="0.7" />
+  <path d="M49 16L51.2 21.2L56.4 23.4L51.2 25.6L49 30.8L46.8 25.6L41.6 23.4L46.8 21.2L49 16Z" fill="#FFB477" />
+</svg>

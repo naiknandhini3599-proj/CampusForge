@@ -3,6 +3,7 @@ import {
   Calendar,
   CheckCircle2,
   Edit3,
+  GraduationCap,
   Plus,
   Rocket,
   Trash2,
@@ -10,7 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AppRoute, ProjectItem, ProjectTask } from '../types';
+import type { AppRoute, FacultyMentorshipItem, ProjectItem, ProjectTask } from '../types';
 import { authFetch } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useDemo } from '../context/DemoContext';
@@ -38,6 +39,12 @@ export function MyProjects({ navigate }: { navigate: (route: AppRoute) => void }
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDue, setTaskDue] = useState('');
   const [taskAssigneeId, setTaskAssigneeId] = useState<string>('');
+
+  // Faculty Mentorship state
+  const [facultyList, setFacultyList] = useState<{ id: number; fullName: string; department: string }[]>([]);
+  const [mentorshipRequests, setMentorshipRequests] = useState<FacultyMentorshipItem[]>([]);
+  const [mentorForm, setMentorForm] = useState({ facultyId: 0, topic: '', message: '' });
+  const [sendingMentor, setSendingMentor] = useState(false);
 
   const loadProjects = useCallback(async () => {
     if (isDemoMode) {
@@ -80,15 +87,23 @@ export function MyProjects({ navigate }: { navigate: (route: AppRoute) => void }
       }));
       setProjects(demoProj);
       setSelectedId(demoProj[0]?.id ?? null);
+      setFacultyList([
+        { id: 9996, fullName: 'Dr. Kavita Iyer (DEMO)', department: 'Computer Science & AI' },
+      ]);
+      setMentorshipRequests([]);
       setLoading(false);
       return;
     }
 
     setLoading(true);
     try {
-      const res = await authFetch('/api/projects/mine');
-      if (res.ok) {
-        const d = await res.json();
+      const [projRes, facRes, mentRes] = await Promise.all([
+        authFetch('/api/projects/mine'),
+        authFetch('/api/student/faculty-directory'),
+        authFetch('/api/student/mentorship-requests'),
+      ]);
+      if (projRes.ok) {
+        const d = await projRes.json();
         const list: ProjectItem[] = d.projects || [];
         setProjects(list);
         if (list.length > 0 && (!selectedId || !list.some((p) => p.id === selectedId))) {
@@ -96,6 +111,14 @@ export function MyProjects({ navigate }: { navigate: (route: AppRoute) => void }
         } else if (list.length === 0) {
           setSelectedId(null);
         }
+      }
+      if (facRes.ok) {
+        const fd = await facRes.json();
+        setFacultyList(fd.faculty || []);
+      }
+      if (mentRes.ok) {
+        const md = await mentRes.json();
+        setMentorshipRequests(md.requests || []);
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to load projects', 'error');
@@ -281,6 +304,42 @@ export function MyProjects({ navigate }: { navigate: (route: AppRoute) => void }
       await loadProjects();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Update failed', 'error');
+    }
+  };
+
+  const handleRequestMentor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDemoMode) {
+      toast('Demo Mode: Sign in with a verified student account to request Faculty mentorship.', 'info');
+      return;
+    }
+    if (!mentorForm.facultyId || !mentorForm.topic.trim()) {
+      toast('Select a faculty mentor and enter your topic.', 'error');
+      return;
+    }
+    setSendingMentor(true);
+    try {
+      const res = await authFetch('/api/student/mentorship-requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          facultyId: mentorForm.facultyId,
+          projectId: activeProject?.id || null,
+          topic: mentorForm.topic.trim(),
+          message: mentorForm.message.trim(),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(d.error || 'Could not submit mentorship request', 'error');
+        return;
+      }
+      toast('Mentorship request sent to Faculty!', 'success');
+      setMentorForm({ facultyId: 0, topic: '', message: '' });
+      await loadProjects();
+    } catch {
+      toast('Failed to send mentorship request.', 'error');
+    } finally {
+      setSendingMentor(false);
     }
   };
 
@@ -600,6 +659,80 @@ export function MyProjects({ navigate }: { navigate: (route: AppRoute) => void }
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Faculty Mentorship & Academic Supervision */}
+              <div className="rounded-2xl aurora-glass p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#F8F3FF] flex items-center gap-2">
+                      <GraduationCap className="w-4 h-4 text-[#B69CFF]" /> Request Faculty Mentor
+                    </h3>
+                    <p className="text-xs text-[#CBBCE3] mt-0.5">
+                      Connect with verified faculty members at your college for architecture reviews and project mentorship.
+                    </p>
+                  </div>
+                </div>
+
+                {facultyList.length === 0 ? (
+                  <p className="text-xs text-[#CBBCE3]">
+                    No verified faculty mentors are listed for your college yet. Confirm your verified college in Profile or ask your College Admin to approve Faculty accounts.
+                  </p>
+                ) : (
+                  <form onSubmit={handleRequestMentor} className="grid sm:grid-cols-12 gap-2.5">
+                    <select
+                      value={mentorForm.facultyId}
+                      onChange={(e) => setMentorForm((p) => ({ ...p, facultyId: Number(e.target.value) }))}
+                      className="sm:col-span-4 px-3 py-2 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/75 text-xs text-[#F8F3FF] focus:outline-none focus:border-[#B69CFF]"
+                    >
+                      <option value={0}>Select faculty mentor...</option>
+                      {facultyList.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.fullName} {f.department ? `(${f.department})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Topic / milestone review request..."
+                      value={mentorForm.topic}
+                      onChange={(e) => setMentorForm((p) => ({ ...p, topic: e.target.value }))}
+                      className="sm:col-span-5 px-3 py-2 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/75 text-xs text-[#F8F3FF] placeholder:text-[#9D8CB8] focus:outline-none focus:border-[#B69CFF]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingMentor}
+                      className="sm:col-span-3 px-4 py-2 rounded-xl bg-gradient-to-r from-[#B69CFF] to-[#FFB477] text-[#21152F] text-xs font-semibold disabled:opacity-60"
+                    >
+                      {sendingMentor ? 'Sending...' : 'Request Mentor'}
+                    </button>
+                    <input
+                      type="text"
+                      placeholder="Optional context or preferred meeting slot..."
+                      value={mentorForm.message}
+                      onChange={(e) => setMentorForm((p) => ({ ...p, message: e.target.value }))}
+                      className="sm:col-span-12 px-3 py-2 rounded-xl border border-[#B69CFF]/25 bg-[#21152F]/75 text-xs text-[#F8F3FF] placeholder:text-[#9D8CB8] focus:outline-none focus:border-[#B69CFF]"
+                    />
+                  </form>
+                )}
+
+                {mentorshipRequests.length > 0 && (
+                  <div className="pt-3 border-t border-[#B69CFF]/15 space-y-2 text-xs">
+                    <p className="font-semibold text-[#F8F3FF]">My Mentorship Requests</p>
+                    {mentorshipRequests.map((mr) => (
+                      <div key={mr.id} className="rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/15 p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-[#F8F3FF]">
+                            {mr.topic} <span className="font-normal text-[#CBBCE3]">· {mr.facultyName || 'Faculty Mentor'}</span>
+                          </p>
+                          {mr.responseNotes && <p className="text-[#CBBCE3] mt-0.5">Faculty note: {mr.responseNotes}</p>}
+                        </div>
+                        <span className="capitalize font-semibold text-[#FFB477]">{mr.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

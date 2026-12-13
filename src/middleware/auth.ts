@@ -55,6 +55,7 @@ export function normalizeRole(role?: string | null): UserRole {
   if (role === 'college_admin') return 'college_admin';
   if (role === 'college_organizer') return 'college_organizer';
   if (role === 'club_coordinator') return 'club_coordinator';
+  if (role === 'faculty') return 'faculty';
   return 'student';
 }
 
@@ -169,7 +170,7 @@ export async function getUserRoleContext(profile: typeof profiles.$inferSelect):
   }
   for (const m of memberships) {
     const mr = normalizeRole(m.membershipRole);
-    if (mr === 'college_admin' || mr === 'college_organizer' || mr === 'club_coordinator') {
+    if (mr === 'college_admin' || mr === 'college_organizer' || mr === 'club_coordinator' || mr === 'faculty') {
       roleSet.add(mr);
     }
   }
@@ -197,7 +198,14 @@ export async function getUserRoleContext(profile: typeof profiles.$inferSelect):
     roleSet.delete('college_organizer');
   }
 
-  const order: UserRole[] = ['platform_admin', 'college_admin', 'college_organizer', 'club_coordinator', 'student'];
+  const order: UserRole[] = [
+    'platform_admin',
+    'college_admin',
+    'college_organizer',
+    'club_coordinator',
+    'faculty',
+    'student',
+  ];
   const authorizedRoles = order.filter((r) => roleSet.has(r));
   const activeRole = authorizedRoles.includes(profilePrimaryRole) ? profilePrimaryRole : authorizedRoles[0] || 'student';
 
@@ -424,7 +432,7 @@ export async function canManageEventAction(
 
   return {
     allowed: false,
-    reason: 'Students cannot manage official college events or issue certificates.',
+    reason: 'Students and unprivileged Faculty cannot manage official college events or issue certificates without verified organizer authorization.',
   };
 }
 

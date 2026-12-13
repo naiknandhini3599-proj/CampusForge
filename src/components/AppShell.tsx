@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useDemo } from '../context/DemoContext';
 import { DEMO_PROFILE_BY_ROLE } from '../data/demoSampleData';
 import { getDefaultRouteForRole, ROLE_WORKSPACE_META } from '../lib/roleRouting';
+import { CampusForgeLogo, CampusForgeMark } from './CampusForgeLogo';
 
 interface AppShellProps {
   currentRoute: AppRoute;
@@ -39,10 +40,10 @@ export function AppShell({ currentRoute, navigate, children }: AppShellProps) {
     Boolean(firebaseUser?.providerData.some((p) => p.providerId === 'password'));
 
   const availableSwitchRoles: UserRole[] = isDemoMode
-    ? ['student', 'college_organizer', 'club_coordinator', 'college_admin', 'platform_admin']
+    ? ['student', 'faculty', 'college_organizer', 'club_coordinator', 'college_admin', 'platform_admin']
     : authorizedRoles;
 
-  const showRoleSwitcher = !isDemoMode && availableSwitchRoles.length > 1;
+  const showRoleSwitcher = isDemoMode || availableSwitchRoles.length > 1;
 
   const handleNavigate = (route: AppRoute) => {
     navigate(route);
@@ -96,11 +97,11 @@ export function AppShell({ currentRoute, navigate, children }: AppShellProps) {
             onClick={() => handleNavigate('/')}
             className="flex items-center gap-2.5 text-left focus-visible:outline-2 focus-visible:outline-[#B69CFF] rounded-lg min-w-0"
           >
-            <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#B69CFF] via-[#49264D] to-[#FF7867] text-[#F8F3FF] border border-[#B69CFF]/30 flex items-center justify-center font-bold text-sm tracking-tight shrink-0">
-              CF
-            </span>
+            <CampusForgeMark size="sm" />
             <span className="min-w-0">
-              <span className="block font-bold text-base tracking-tight text-[#F8F3FF] leading-none">CampusForge</span>
+              <span className="block font-bold text-base tracking-tight text-[#F8F3FF] leading-none">
+                Campus<span className="bg-gradient-to-r from-[#B69CFF] via-[#FF7867] to-[#FFB477] bg-clip-text text-transparent">Forge</span>
+              </span>
               <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#FFB477] mt-1 truncate">
                 {roleMeta.label}
               </span>
@@ -349,11 +350,14 @@ export function AppShell({ currentRoute, navigate, children }: AppShellProps) {
           <div className="fixed inset-0 bg-[#120A1B]/70 backdrop-blur-xs" onClick={() => setMobileMenuOpen(false)} />
           <div className="relative w-72 max-w-[85vw] bg-[#21152F]/95 backdrop-blur-xl h-full flex flex-col border-r border-[#B69CFF]/20 z-10">
             <div className="h-16 px-5 flex items-center justify-between border-b border-[#B69CFF]/15">
-              <div>
-                <span className="font-bold text-base text-[#F8F3FF] block leading-none">CampusForge</span>
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#FFB477] mt-1 block">
-                  {roleMeta.label}
-                </span>
+              <div className="flex items-center gap-2.5">
+                <CampusForgeLogo variant="mark" size="sm" />
+                <div>
+                  <span className="font-bold text-base text-[#F8F3FF] block leading-none">CampusForge</span>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#FFB477] mt-1 block">
+                    {roleMeta.label}
+                  </span>
+                </div>
               </div>
               <button
                 type="button"

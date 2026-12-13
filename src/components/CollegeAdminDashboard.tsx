@@ -34,6 +34,9 @@ export type CollegeAdminSection =
   | 'dashboard'
   | 'profile'
   | 'verification'
+  | 'students'
+  | 'faculty'
+  | 'role-requests'
   | 'organizers'
   | 'applications'
   | 'permissions'
@@ -129,6 +132,46 @@ export function CollegeAdminDashboard({
   const [myVerifications, setMyVerifications] = useState<VerificationStatusItem[]>([]);
   const [managedOverview, setManagedOverview] = useState<{
     college: CollegeItem | null;
+    students?: {
+      id: number;
+      fullName: string;
+      email: string;
+      department: string;
+      course?: string;
+      academicYear?: string;
+      studentIdNumber?: string;
+      accountStatus: string;
+    }[];
+    faculty?: {
+      id: number;
+      fullName: string;
+      email: string;
+      department: string;
+      accountStatus: string;
+    }[];
+    roleRequests?: {
+      id: number;
+      userId: number;
+      requestedRole: string;
+      department: string;
+      designation: string;
+      academicIdNumber: string;
+      verificationNote: string;
+      documentFileId: number | null;
+      documentName: string;
+      status: string;
+      reviewNotes: string;
+      createdAt: string;
+      applicantName: string;
+      applicantEmail: string;
+    }[];
+    facultyEventAssignments?: {
+      id: number;
+      eventId: number;
+      facultyId: number;
+      roleLabel: string;
+      facultyName: string;
+    }[];
     memberships: CollegeMembershipRow[];
     events: CollegeEventRow[];
     clubs: CollegeClubRow[];
@@ -139,6 +182,9 @@ export function CollegeAdminDashboard({
 
   const [reviewNotesMap, setReviewNotesMap] = useState<Record<number, string>>({});
   const [proposalNotesMap, setProposalNotesMap] = useState<Record<number, string>>({});
+  const [roleReqNotesMap, setRoleReqNotesMap] = useState<Record<number, string>>({});
+  const [studentSearch, setStudentSearch] = useState('');
+  const [facultyAssignForm, setFacultyAssignForm] = useState({ eventId: 0, facultyId: 0, roleLabel: 'Faculty Advisor' });
 
   // Register new college form
   const [regForm, setRegForm] = useState({
@@ -258,6 +304,46 @@ export function CollegeAdminDashboard({
           proposals: [],
           announcements: [],
           auditLogs: [],
+          students: [
+            {
+              id: 9999,
+              fullName: 'Aarav Mehta (DEMO)',
+              email: 'student.demo@campusforge.app',
+              department: 'Computer Science & Engineering',
+              course: 'B.Tech CSE',
+              academicYear: '3rd Year',
+              studentIdNumber: 'CF-2026-104',
+              accountStatus: 'active',
+            },
+          ],
+          faculty: [
+            {
+              id: 9996,
+              fullName: 'Dr. Kavita Iyer (DEMO)',
+              email: 'faculty.demo@campusforge.app',
+              department: 'Computer Science & AI',
+              accountStatus: 'active',
+            },
+          ],
+          roleRequests: [
+            {
+              id: 9401,
+              userId: 9998,
+              requestedRole: 'faculty',
+              department: 'Data Science',
+              designation: 'Assistant Professor',
+              academicIdNumber: 'FAC-402',
+              verificationNote: 'Faculty supervisor for capstone track (DEMO)',
+              documentFileId: null,
+              documentName: '',
+              status: 'pending',
+              reviewNotes: '',
+              createdAt: new Date().toISOString(),
+              applicantName: 'Prof. Rohan Nair (DEMO)',
+              applicantEmail: 'rohan.nair@example.edu',
+            },
+          ],
+          facultyEventAssignments: [],
         });
         return;
       }
@@ -566,7 +652,93 @@ export function CollegeAdminDashboard({
     URL.revokeObjectURL(url);
   };
 
+  const handleRoleRequestDecision = async (requestId: number, status: 'approved' | 'rejected') => {
+    if (isDemoMode) {
+      toast('Demo Mode is read-only.', 'info');
+      return;
+    }
+    const res = await authFetch(`/api/college-admin/role-requests/${requestId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, reviewNotes: roleReqNotesMap[requestId] || '' }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Failed to review role request', 'error');
+      return;
+    }
+    toast(`Role application ${status}.`, 'success');
+    await loadData();
+  };
+
+  const handleToggleCollegeUserStatus = async (userId: number, currentStatus: string) => {
+    if (isDemoMode) {
+      toast('Demo Mode is read-only.', 'info');
+      return;
+    }
+    const next = currentStatus === 'suspended' ? 'active' : 'suspended';
+    const res = await authFetch(`/api/college-admin/users/${userId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ accountStatus: next }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Could not update member status', 'error');
+      return;
+    }
+    toast(`Member marked ${next}.`, 'success');
+    await loadData();
+  };
+
+  const handleAssignFacultyToEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isDemoMode) {
+      toast('Demo Mode is read-only.', 'info');
+      return;
+    }
+    if (!facultyAssignForm.eventId || !facultyAssignForm.facultyId) {
+      toast('Select both an event and a verified faculty member.', 'error');
+      return;
+    }
+    const res = await authFetch('/api/college-admin/faculty-events', {
+      method: 'POST',
+      body: JSON.stringify(facultyAssignForm),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast(d.error || 'Could not assign faculty advisor', 'error');
+      return;
+    }
+    toast('Faculty advisor assigned to event!', 'success');
+    setFacultyAssignForm({ eventId: 0, facultyId: 0, roleLabel: 'Faculty Advisor' });
+    await loadData();
+  };
+
+  const handleOpenPrivateDoc = async (fileId: number, fileName: string) => {
+    try {
+      const res = await authFetch(`/api/files/${fileId}`);
+      if (!res.ok) {
+        toast('Could not download private verification file.', 'error');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName || `verification-${fileId}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast('Failed to fetch verification document.', 'error');
+    }
+  };
+
   const college = managedOverview?.college || null;
+  const studentsList = managedOverview?.students || [];
+  const facultyList = managedOverview?.faculty || [];
+  const roleRequestsList = managedOverview?.roleRequests || [];
+  const facultyAssignmentsList = managedOverview?.facultyEventAssignments || [];
   const memberships = managedOverview?.memberships || [];
   const eventsList = managedOverview?.events || [];
   const clubsList = managedOverview?.clubs || [];
@@ -575,6 +747,7 @@ export function CollegeAdminDashboard({
   const auditLogs = managedOverview?.auditLogs || [];
 
   const pendingMembershipRequests = memberships.filter((m) => m.status === 'pending');
+  const pendingRoleRequests = roleRequestsList.filter((r) => r.status === 'pending');
   const approvedOrganizers = memberships.filter((m) => m.status === 'approved' && m.membershipRole !== 'student');
   const pendingEventReviews = eventsList.filter((e) => ['Pending Approval', 'Changes Requested', 'Draft'].includes(e.status));
   const pendingProposals = proposals.filter((p) => p.status === 'Pending Review');
@@ -596,7 +769,7 @@ export function CollegeAdminDashboard({
             {college ? college.name : 'College Verification & Administration'}
           </h1>
           <p className="mt-1 text-sm text-[#CBBCE3]">
-            Govern verified campus organizers, granular permissions, event approvals, clubs, and institutional reports.
+            Govern verified campus students, faculty advisors, organizers, granular permissions, event approvals, and reports.
           </p>
         </div>
 
@@ -620,7 +793,10 @@ export function CollegeAdminDashboard({
           [
             ['/college-admin/dashboard', 'Dashboard', 'dashboard'],
             ['/college-admin/approvals', `Event Approvals (${pendingEventReviews.length + pendingProposals.length})`, 'approvals'],
-            ['/college-admin/applications', `Applications (${pendingMembershipRequests.length})`, 'applications'],
+            ['/college-admin/role-requests', `Role Requests (${pendingRoleRequests.length})`, 'role-requests'],
+            ['/college-admin/applications', `Staff Queue (${pendingMembershipRequests.length})`, 'applications'],
+            ['/college-admin/students', `Students (${studentsList.length})`, 'students'],
+            ['/college-admin/faculty', `Faculty (${facultyList.length})`, 'faculty'],
             ['/college-admin/organizers', 'Organizers', 'organizers'],
             ['/college-admin/permissions', 'Permissions', 'permissions'],
             ['/college-admin/coordinators', 'Coordinators', 'coordinators'],
@@ -914,6 +1090,225 @@ export function CollegeAdminDashboard({
                 </div>
               </div>
             ))
+          )}
+        </div>
+      ) : effectiveSection === 'students' ? (
+        <div className="rounded-2xl aurora-glass p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#B69CFF]" /> Enrolled Campus Students ({studentsList.length})
+            </h2>
+            <input
+              type="search"
+              placeholder="Search student name, email, course..."
+              value={studentSearch}
+              onChange={(e) => setStudentSearch(e.target.value)}
+              className={`w-64 text-xs ${INPUT_CLS}`}
+            />
+          </div>
+          {studentsList.length === 0 ? (
+            <p className="text-xs text-[#CBBCE3]">No students affiliated with this verified college yet.</p>
+          ) : (
+            <div className="divide-y divide-[#B69CFF]/15 text-xs">
+              {studentsList
+                .filter((st) =>
+                  `${st.fullName} ${st.email} ${st.department} ${st.course || ''}`
+                    .toLowerCase()
+                    .includes(studentSearch.toLowerCase()),
+                )
+                .map((st) => (
+                  <div key={st.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-[#F8F3FF]">
+                        {st.fullName} <span className="font-normal text-[#CBBCE3]">({st.email})</span>
+                      </p>
+                      <p className="text-[#CBBCE3] mt-0.5">
+                        {st.course || 'Program unset'} · {st.department || 'Department unset'}
+                        {st.academicYear ? ` · ${st.academicYear}` : ''}
+                        {st.studentIdNumber ? ` · ID: ${st.studentIdNumber}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`font-semibold capitalize ${
+                          st.accountStatus === 'suspended' ? 'text-[#FF7867]' : 'text-emerald-300'
+                        }`}
+                      >
+                        {st.accountStatus}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollegeUserStatus(st.id, st.accountStatus)}
+                        className="px-3 py-1 rounded-lg border border-[#B69CFF]/25 text-[#F8F3FF] hover:bg-[#302044] font-semibold"
+                      >
+                        {st.accountStatus === 'suspended' ? 'Activate' : 'Suspend'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      ) : effectiveSection === 'faculty' ? (
+        <div className="grid lg:grid-cols-2 gap-6">
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+              <GraduationCap className="w-4 h-4 text-[#B69CFF]" /> Verified College Faculty ({facultyList.length})
+            </h2>
+            {facultyList.length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">
+                No verified faculty accounts yet. Approve Faculty applications in Role Requests to onboard faculty mentors.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#B69CFF]/15 text-xs">
+                {facultyList.map((f) => (
+                  <div key={f.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-[#F8F3FF]">{f.fullName}</p>
+                      <p className="text-[#CBBCE3]">
+                        {f.email} · {f.department || 'Department unset'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleCollegeUserStatus(f.id, f.accountStatus)}
+                      className="px-3 py-1 rounded-lg border border-[#B69CFF]/25 text-[#F8F3FF] font-semibold"
+                    >
+                      {f.accountStatus === 'suspended' ? 'Activate' : 'Suspend'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleAssignFacultyToEvent} className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#F8F3FF]">Assign Faculty Advisor to College Event</h2>
+            <p className="text-xs text-[#CBBCE3]">
+              Assign faculty supervisors or judges to upcoming events without granting full event-creation permissions.
+            </p>
+            <select
+              value={facultyAssignForm.facultyId}
+              onChange={(e) => setFacultyAssignForm((p) => ({ ...p, facultyId: Number(e.target.value) }))}
+              className={`w-full text-xs ${INPUT_CLS}`}
+            >
+              <option value={0}>Select verified faculty member...</option>
+              {facultyList.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.fullName} ({f.department || f.email})
+                </option>
+              ))}
+            </select>
+            <select
+              value={facultyAssignForm.eventId}
+              onChange={(e) => setFacultyAssignForm((p) => ({ ...p, eventId: Number(e.target.value) }))}
+              className={`w-full text-xs ${INPUT_CLS}`}
+            >
+              <option value={0}>Select college event...</option>
+              {eventsList.map((ev) => (
+                <option key={ev.id} value={ev.id}>
+                  {ev.title} ({ev.eventDate})
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              placeholder="Role label (e.g., Faculty Advisor, Jury Lead)"
+              value={facultyAssignForm.roleLabel}
+              onChange={(e) => setFacultyAssignForm((p) => ({ ...p, roleLabel: e.target.value }))}
+              className={`w-full text-xs ${INPUT_CLS}`}
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#B69CFF] to-[#FFB477] text-[#21152F] text-xs font-semibold"
+            >
+              Assign Faculty Advisor
+            </button>
+
+            {facultyAssignmentsList.length > 0 && (
+              <div className="pt-3 border-t border-[#B69CFF]/15 space-y-2 text-xs">
+                <p className="font-semibold text-[#F8F3FF]">Active Faculty Event Assignments</p>
+                {facultyAssignmentsList.map((fa) => (
+                  <div key={fa.id} className="flex justify-between text-[#CBBCE3]">
+                    <span>
+                      {fa.facultyName} · <strong className="text-[#FFB477]">{fa.roleLabel}</strong>
+                    </span>
+                    <span className="font-mono">Event #{fa.eventId}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+        </div>
+      ) : effectiveSection === 'role-requests' ? (
+        <div className="rounded-2xl aurora-glass p-5 space-y-4">
+          <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#FFB477]" /> Role Request Approval Center ({roleRequestsList.length})
+          </h2>
+          {roleRequestsList.length === 0 ? (
+            <p className="text-xs text-[#CBBCE3]">
+              No Faculty, Event Organizer, or Club Coordinator role applications submitted for your college yet.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {roleRequestsList.map((rq) => (
+                <div key={rq.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-4 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-sm text-[#F8F3FF]">
+                        {rq.applicantName} <span className="font-normal text-[#CBBCE3]">({rq.applicantEmail})</span>
+                      </p>
+                      <p className="text-[#CBBCE3] mt-0.5 capitalize">
+                        Applying for: <strong className="text-[#FFB477]">{rq.requestedRole.replace('_', ' ')}</strong> ·{' '}
+                        {rq.department || 'Department unset'}
+                        {rq.designation ? ` · ${rq.designation}` : ''}
+                        {rq.academicIdNumber ? ` · ID: ${rq.academicIdNumber}` : ''}
+                      </p>
+                      {rq.verificationNote && <p className="text-[#F8F3FF] mt-1">Note: {rq.verificationNote}</p>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {rq.documentFileId && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPrivateDoc(rq.documentFileId!, rq.documentName)}
+                          className="px-3 py-1 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-[#B69CFF] font-semibold"
+                        >
+                          Download Verification Doc
+                        </button>
+                      )}
+                      <span className="px-2.5 py-1 rounded-lg bg-[#302044] border border-[#B69CFF]/25 font-semibold capitalize text-[#B69CFF]">
+                        {rq.status}
+                      </span>
+                    </div>
+                  </div>
+                  {rq.status === 'pending' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        placeholder="Decision note for applicant..."
+                        value={roleReqNotesMap[rq.id] ?? rq.reviewNotes ?? ''}
+                        onChange={(e) => setRoleReqNotesMap((p) => ({ ...p, [rq.id]: e.target.value }))}
+                        className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-[#B69CFF]/25 bg-[#302044] text-[#F8F3FF]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRoleRequestDecision(rq.id, 'approved')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
+                      >
+                        Approve Role
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRoleRequestDecision(rq.id, 'rejected')}
+                        className="px-3 py-1.5 rounded-lg bg-[#FF7867]/20 border border-[#FF7867]/35 text-[#FF7867] font-semibold"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
         </div>
       ) : effectiveSection === 'permissions' ? (

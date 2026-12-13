@@ -86,9 +86,11 @@ interface OrganizerApprovalRow {
 }
 
 interface SmtpSummary {
+  provider?: string;
+  transportMode?: 'https_api' | 'smtp_optional' | 'in_app_only';
   configured: boolean;
   verified: boolean;
-  status: 'verified' | 'not_configured' | 'failed' | 'pending';
+  status: 'verified' | 'not_configured' | 'failed' | 'optional' | 'pending';
   hostStatus?: string;
   port?: number;
   secureMode?: string;
@@ -126,6 +128,19 @@ interface AdminOverview {
   colleges: CollegeItem[];
   verificationRequests: VerificationReq[];
   organizerApprovals?: OrganizerApprovalRow[];
+  roleRequests?: {
+    id: number;
+    collegeId: number;
+    userId: number;
+    requestedRole: string;
+    department: string;
+    designation: string;
+    verificationNote: string;
+    status: string;
+    applicantName: string;
+    applicantEmail: string;
+    collegeName: string;
+  }[];
   users: AdminUser[];
   events: CampusEvent[];
   clubs: (CampusClub & { coordinatorName?: string })[];
@@ -137,6 +152,7 @@ interface AdminOverview {
 
 const ALL_ROLES: UserRole[] = [
   'student',
+  'faculty',
   'college_organizer',
   'club_coordinator',
   'college_admin',
@@ -196,12 +212,14 @@ export function AdminDashboard({
             pendingOrganizerRequestsCount: 0,
           },
           emailConfig: {
+            provider: 'Firebase Auth + In-App Only',
+            transportMode: 'in_app_only',
             configured: false,
             verified: false,
             status: 'not_configured',
-            port: 587,
-            secureMode: 'STARTTLS (587)',
-            message: 'Demo Mode preview — live SMTP diagnostics run on the server in Live Mode.',
+            port: 443,
+            secureMode: 'None',
+            message: 'Demo Mode preview — Firebase Auth handles verification/reset emails over HTTPS; optional HTTPS email diagnostics run on the server.',
           },
           systemHealth: {
             databaseConnected: true,
@@ -217,6 +235,7 @@ export function AdminDashboard({
           colleges: DEMO_COLLEGES,
           verificationRequests: [],
           organizerApprovals: [],
+          roleRequests: [],
           users: [],
           events: DEMO_EVENTS,
           clubs: DEMO_CLUBS,
@@ -373,10 +392,10 @@ export function AdminDashboard({
       current.add(roleToToggle);
     }
     const nextRoles = Array.from(current);
-    const activeRole = nextRoles.includes(u.role) ? u.role : nextRoles[nextRoles.length - 1] || 'student';
+    const primaryRole = nextRoles.includes(u.role) ? u.role : nextRoles[nextRoles.length - 1] || 'student';
     const res = await authFetch(`/api/admin/users/${u.id}/roles`, {
       method: 'PUT',
-      body: JSON.stringify({ roles: nextRoles, activeRole }),
+      body: JSON.stringify({ roles: nextRoles, primaryRole }),
     });
     if (res.ok) {
       toast(`Authorized roles updated for ${u.fullName}.`, 'success');
@@ -458,17 +477,13 @@ export function AdminDashboard({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold ${
               data.emailConfig.verified
                 ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                : data.emailConfig.configured
-                  ? 'bg-[#FF7867]/15 border-[#FF7867]/40 text-[#FFB4A9]'
-                  : 'bg-[#FFB477]/15 border-[#FFB477]/35 text-[#FFB477]'
+                : 'bg-[#B69CFF]/15 border-[#B69CFF]/35 text-[#E5D8FF]'
             }`}
           >
             <Mail className="w-3.5 h-3.5" />
             {data.emailConfig.verified
-              ? 'SMTP Verified & Active'
-              : data.emailConfig.configured
-                ? `SMTP ${data.emailConfig.status.toUpperCase()} (In-App Alerts Active)`
-                : 'SMTP Not Configured (In-App Alerts Active)'}
+              ? `${data.emailConfig.provider || 'Email API'} Verified`
+              : 'Firebase Auth Email + In-App Alerts Active'}
           </span>
         )}
       </div>
@@ -730,46 +745,110 @@ export function AdminDashboard({
           </table>
         </div>
       ) : section === 'organizer-approvals' ? (
-        <div className="rounded-2xl aurora-glass p-5 space-y-3">
-          <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-[#FF7867]" /> Organizer & Coordinator Requests Across Colleges ({(data.organizerApprovals || []).length})
-          </h2>
-          {(data.organizerApprovals || []).length === 0 ? (
-            <p className="text-xs text-[#CBBCE3]">No organizer or club coordinator requests recorded.</p>
-          ) : (
-            (data.organizerApprovals || []).map((oa) => (
-              <div key={oa.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <p className="font-bold text-[#F8F3FF]">
-                    {oa.userName} <span className="font-normal text-[#CBBCE3]">({oa.userEmail})</span>
-                  </p>
-                  <p className="text-[#CBBCE3]">
-                    {oa.collegeName} · <span className="capitalize">{oa.membershipRole.replace('_', ' ')}</span> · Status:{' '}
-                    <span className="text-[#FFB477] font-semibold capitalize">{oa.status}</span>
-                  </p>
+        <div className="space-y-6">
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#FFB477]" /> Cross-College Role Applications (Faculty / Organizer / Coordinator) ({(data.roleRequests || []).length})
+            </h2>
+            {(data.roleRequests || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No role applications submitted via the Role Request Center yet.</p>
+            ) : (
+              (data.roleRequests || []).map((rq) => (
+                <div key={rq.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-bold text-[#F8F3FF]">
+                      {rq.applicantName} <span className="font-normal text-[#CBBCE3]">({rq.applicantEmail})</span>
+                    </p>
+                    <p className="text-[#CBBCE3]">
+                      {rq.collegeName} · <span className="capitalize text-[#FFB477] font-semibold">{rq.requestedRole.replace('_', ' ')}</span>
+                      {rq.department ? ` · ${rq.department}` : ''} · Status: <span className="capitalize font-semibold">{rq.status}</span>
+                    </p>
+                    {rq.verificationNote && <p className="text-[#CBBCE3] mt-0.5">{rq.verificationNote}</p>}
+                  </div>
+                  {rq.status === 'pending' && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (isDemoMode) return;
+                          const res = await authFetch(`/api/college-admin/role-requests/${rq.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ status: 'approved' }),
+                          });
+                          if (res.ok) {
+                            toast('Role request approved.', 'success');
+                            await loadAdmin();
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (isDemoMode) return;
+                          const res = await authFetch(`/api/college-admin/role-requests/${rq.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ status: 'rejected' }),
+                          });
+                          if (res.ok) {
+                            toast('Role request rejected.', 'info');
+                            await loadAdmin();
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#FF7867]/20 border border-[#FF7867]/35 text-[#FF7867] font-semibold"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
                 </div>
-                {oa.status !== 'approved' && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (isDemoMode) return;
-                      const res = await authFetch(`/api/college-admin/memberships/${oa.id}`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({ status: 'approved', membershipRole: oa.membershipRole }),
-                      });
-                      if (res.ok) {
-                        toast('Organizer membership approved.', 'success');
-                        await loadAdmin();
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
-                  >
-                    Approve Access
-                  </button>
-                )}
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </div>
+
+          <div className="rounded-2xl aurora-glass p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#F8F3FF] flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-[#FF7867]" /> College Staff Memberships ({(data.organizerApprovals || []).length})
+            </h2>
+            {(data.organizerApprovals || []).length === 0 ? (
+              <p className="text-xs text-[#CBBCE3]">No organizer, faculty, or club coordinator memberships recorded.</p>
+            ) : (
+              (data.organizerApprovals || []).map((oa) => (
+                <div key={oa.id} className="rounded-xl bg-[#21152F]/70 border border-[#B69CFF]/15 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-bold text-[#F8F3FF]">
+                      {oa.userName} <span className="font-normal text-[#CBBCE3]">({oa.userEmail})</span>
+                    </p>
+                    <p className="text-[#CBBCE3]">
+                      {oa.collegeName} · <span className="capitalize">{oa.membershipRole.replace('_', ' ')}</span> · Status:{' '}
+                      <span className="text-[#FFB477] font-semibold capitalize">{oa.status}</span>
+                    </p>
+                  </div>
+                  {oa.status !== 'approved' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (isDemoMode) return;
+                        const res = await authFetch(`/api/college-admin/memberships/${oa.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ status: 'approved', membershipRole: oa.membershipRole }),
+                        });
+                        if (res.ok) {
+                          toast('Member access approved.', 'success');
+                          await loadAdmin();
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-semibold"
+                    >
+                      Approve Access
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
         </div>
       ) : section === 'events' ? (
         <div className="rounded-2xl aurora-glass p-5 space-y-4">
@@ -816,15 +895,44 @@ export function AdminDashboard({
             <p className="text-xs text-[#CBBCE3]">No certificates issued yet.</p>
           ) : (
             data.certificates.map((c) => (
-              <div key={c.id} className="rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/15 p-3 flex justify-between text-xs">
+              <div key={c.id} className="rounded-xl bg-[#21152F]/65 border border-[#B69CFF]/15 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <span className="font-mono font-bold text-[#B69CFF]">{c.certificateCode}</span>
                   <span className="ml-2 font-semibold text-[#F8F3FF]">{c.recipientName}</span>
                   <span className="ml-2 text-[#CBBCE3]">{c.eventTitle} · {c.collegeName}</span>
                 </div>
-                <span className={c.status === 'valid' ? 'text-emerald-300 font-semibold' : 'text-[#FF7867] font-semibold'}>
-                  {c.status.toUpperCase()}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className={c.status === 'valid' ? 'text-emerald-300 font-semibold' : 'text-[#FF7867] font-semibold'}>
+                    {c.status.toUpperCase()}
+                  </span>
+                  {c.status === 'valid' && !isDemoMode && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: `Revoke ${c.certificateCode}?`,
+                          message: 'Revoked certificates will immediately display as REVOKED on /verify.',
+                          confirmLabel: 'Revoke Certificate',
+                          destructive: true,
+                        });
+                        if (!ok) return;
+                        const res = await authFetch(`/api/certificates/${c.id}/revoke`, {
+                          method: 'POST',
+                          body: JSON.stringify({ reason: 'Revoked by Platform Administrator' }),
+                        });
+                        if (res.ok) {
+                          toast('Certificate revoked.', 'info');
+                          await loadAdmin();
+                        } else {
+                          toast('Failed to revoke certificate.', 'error');
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-[#FF7867]/35 text-[#FF7867] hover:bg-[#FF7867]/15 font-semibold"
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           )}
@@ -1010,10 +1118,10 @@ export function AdminDashboard({
             </div>
             <div className="rounded-2xl aurora-glass p-5">
               <div className="flex items-center gap-2 text-xs text-[#CBBCE3]">
-                <Mail className="w-4 h-4 text-[#B69CFF]" /> Transactional Email (SMTP)
+                <Mail className="w-4 h-4 text-[#B69CFF]" /> Auth &amp; Notification Email
               </div>
-              <p className="mt-2 text-lg font-bold text-[#F8F3FF] capitalize">
-                {data.emailConfig.verified ? 'Verified' : data.emailConfig.status.replace('_', ' ')}
+              <p className="mt-2 text-lg font-bold text-[#F8F3FF]">
+                {data.emailConfig.verified ? 'HTTPS Email Active' : 'Firebase Auth + In-App'}
               </p>
             </div>
             <div className="rounded-2xl aurora-glass p-5">
@@ -1031,15 +1139,15 @@ export function AdminDashboard({
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-sm font-bold text-[#F8F3FF]">
                   <Mail className="w-4 h-4 text-[#B69CFF]" />
-                  <span>Transactional Email (SMTP) Diagnostics</span>
+                  <span>Auth Email &amp; Optional Transactional Delivery</span>
                 </div>
                 <p className="text-xs text-[#CBBCE3]">
-                  Mode: <strong className="text-[#F8F3FF]">{data.emailConfig.secureMode || 'STARTTLS (587)'}</strong> ·
-                  Host: <strong className="text-[#F8F3FF]">{data.emailConfig.hostStatus || (data.emailConfig.configured ? 'Configured' : 'Not configured')}</strong> ·
-                  From Header: <strong className="text-[#F8F3FF]">{data.emailConfig.fromConfigured ? 'Set' : 'Defaulting to user'}</strong>
+                  Auth Emails: <strong className="text-emerald-300">Firebase Auth (HTTPS)</strong> ·
+                  Alerts Transport: <strong className="text-[#F8F3FF]">{data.emailConfig.provider || 'Firebase Auth + In-App Only'}</strong> ·
+                  Mode: <strong className="text-[#F8F3FF]">{data.emailConfig.secureMode || 'HTTPS'}</strong>
                 </p>
                 {data.emailConfig.message && (
-                  <p className={`text-xs mt-1 ${data.emailConfig.verified ? 'text-emerald-300' : 'text-[#FFB477]'}`}>
+                  <p className={`text-xs mt-1 ${data.emailConfig.verified ? 'text-emerald-300' : 'text-[#CBBCE3]'}`}>
                     {data.emailConfig.message}
                   </p>
                 )}
@@ -1060,7 +1168,7 @@ export function AdminDashboard({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#B69CFF]/30 bg-[#302044] text-xs font-semibold text-[#F8F3FF] hover:border-[#B69CFF]/60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${verifyingSmtp ? 'animate-spin' : ''}`} />
-                  {verifyingSmtp ? 'Checking...' : 'Verify SMTP'}
+                  {verifyingSmtp ? 'Checking...' : 'Check Email Transport'}
                 </button>
                 <button
                   type="button"

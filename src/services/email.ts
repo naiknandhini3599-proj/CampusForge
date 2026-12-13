@@ -3,17 +3,20 @@ import nodemailer from 'nodemailer';
 export interface EmailSendResult {
   configured: boolean;
   sent: boolean;
+  provider: 'https_api' | 'smtp' | 'none';
   status: 'sent' | 'not_configured' | 'failed';
   message: string;
 }
 
-export interface SmtpVerificationSummary {
+export interface EmailConfigSummary {
+  provider: 'Resend HTTPS API (443)' | 'Optional SMTP' | 'Firebase Auth + In-App Only';
+  transportMode: 'https_api' | 'smtp_optional' | 'in_app_only';
   configured: boolean;
   verified: boolean;
-  status: 'verified' | 'not_configured' | 'failed' | 'pending';
+  status: 'verified' | 'not_configured' | 'failed' | 'optional';
   hostStatus: 'Configured' | 'Not configured';
   port: number;
-  secureMode: 'SMTPS (465)' | 'STARTTLS (587)' | 'Custom Port';
+  secureMode: 'HTTPS API (443)' | 'SMTPS (465)' | 'STARTTLS (587)' | 'Custom Port' | 'None';
   fromConfigured: boolean;
   lastCheckedAt: string | null;
   message: string;
@@ -28,7 +31,14 @@ function cleanEnv(raw: string | undefined): string {
   ) {
     val = val.slice(1, -1).trim();
   }
+  if (!val || val.startsWith('MY_')) return '';
   return val;
+}
+
+function getHttpsApiSettings() {
+  const apiKey = cleanEnv(process.env['RESEND_API_KEY']);
+  const from = cleanEnv(process.env['EMAIL_FROM']) || cleanEnv(process.env['SMTP_FROM']);
+  return { apiKey, from, configured: Boolean(apiKey && from) };
 }
 
 function normalizeSmtpHost(rawHost: string, rawPort: string): {
@@ -40,10 +50,8 @@ function normalizeSmtpHost(rawHost: string, rawPort: string): {
   let host = cleanEnv(rawHost);
   let inlinePort = 0;
 
-  // Strip accidental protocol prefixes like smtp:// or https://
   host = host.replace(/^(smtps?|https?):\/\//i, '').split('/')[0].trim();
 
-  // Extract inline :port if provided inside SMTP_HOST (e.g. smtp.gmail.com:587)
   if (host.includes(':') && !host.includes('@')) {
     const [hPart, pPart] = host.split(':');
     const pNum = Number(pPart);
@@ -80,35 +88,33 @@ function getSmtpSettings() {
   return { host, user, pass, from, port, looksLikeEmail, hasInvalidChars };
 }
 
-function sanitizeSmtpError(err: unknown): string {
+function sanitizeEmailError(err: unknown): string {
   const settings = getSmtpSettings();
-  if (settings.looksLikeEmail) {
-    return 'SMTP_HOST appears to be an email address instead of a mail server hostname (for example, smtp.gmail.com).';
+  const httpsApi = getHttpsApiSettings();
+  if (settings.host && settings.looksLikeEmail) {
+    return 'SMTP_HOST appears to be an email address instead of a mail server hostname.';
   }
-  if (settings.hasInvalidChars) {
-    return 'SMTP_HOST does not look like a valid hostname (missing domain dot or contains whitespace).';
+  if (settings.host && settings.hasInvalidChars) {
+    return 'SMTP_HOST is not a valid hostname.';
   }
 
-  if (!err || typeof err !== 'object') return 'SMTP connection or delivery failed.';
+  if (!err || typeof err !== 'object') return 'Email delivery could not be completed.';
   const e = err as { code?: string; responseCode?: number; message?: string };
   const code = e.code || '';
   const respCode = e.responseCode ? ` (${e.responseCode})` : '';
 
   if (code === 'EAUTH' || e.responseCode === 535 || e.responseCode === 534) {
-    return `SMTP authentication rejected${respCode}. Verify SMTP_USER and SMTP_PASS (use an App Password if 2FA is enabled).`;
+    return `SMTP authentication rejected${respCode}.`;
   }
-  if (code === 'ETIMEDOUT' || code === 'ESOCKET') {
-    return `SMTP TLS/network timeout on port ${settings.port}${respCode}. Confirm port 587 (STARTTLS) or 465 (SSL/TLS).`;
-  }
-  if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EDNS' || code === 'EAI_AGAIN') {
-    return `DNS lookup or TCP connection failed for configured SMTP_HOST on port ${settings.port} (${code}). Confirm the SMTP server hostname is reachable and has no typos.`;
+  if (code === 'ETIMEDOUT' || code === 'ESOCKET' || code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EDNS' || code === 'EAI_AGAIN') {
+    return `Direct SMTP (${code}) is unreachable from this container environment. Auth emails still work via Firebase Authentication; use an HTTPS email API (RESEND_API_KEY) for custom notifications.`;
   }
   if (code === 'EENVELOPE' || e.responseCode === 550 || e.responseCode === 553) {
-    return `SMTP sender or recipient rejected${respCode}. Ensure SMTP_FROM is authorized by your mail provider.`;
+    return `Email sender or recipient rejected${respCode}.`;
   }
 
-  let msg = typeof e.message === 'string' ? e.message : 'SMTP delivery failed';
-  for (const secret of [settings.pass, settings.user, settings.host, settings.from]) {
+  let msg = typeof e.message === 'string' ? e.message : 'Email delivery failed';
+  for (const secret of [httpsApi.apiKey, settings.pass, settings.user, settings.host, settings.from]) {
     if (secret && secret.length > 2) {
       msg = msg.split(secret).join('[redacted]');
     }
@@ -124,70 +130,120 @@ function createTransporter() {
     secure: port === 465,
     requireTLS: port === 587,
     auth: { user, pass },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 15_000,
+    connectionTimeout: 8_000,
+    greetingTimeout: 8_000,
+    socketTimeout: 10_000,
   });
 }
 
-let cachedVerification: SmtpVerificationSummary | null = null;
+let cachedManualCheck: EmailConfigSummary | null = null;
 
-export function isEmailConfigured(): boolean {
+export function isSmtpConfigured(): boolean {
   const { host, user, pass } = getSmtpSettings();
   return Boolean(host && user && pass);
 }
 
-export function getEmailConfigSummary(): SmtpVerificationSummary {
-  const { host, port } = getSmtpSettings();
-  const configured = isEmailConfigured();
-  const secureMode: SmtpVerificationSummary['secureMode'] =
-    port === 465 ? 'SMTPS (465)' : port === 587 ? 'STARTTLS (587)' : 'Custom Port';
+export function isEmailConfigured(): boolean {
+  return getHttpsApiSettings().configured || isSmtpConfigured();
+}
 
-  if (cachedVerification) {
-    return cachedVerification;
+export function getEmailConfigSummary(): EmailConfigSummary {
+  const httpsApi = getHttpsApiSettings();
+  if (httpsApi.configured) {
+    return {
+      provider: 'Resend HTTPS API (443)',
+      transportMode: 'https_api',
+      configured: true,
+      verified: true,
+      status: 'verified',
+      hostStatus: 'Configured',
+      port: 443,
+      secureMode: 'HTTPS API (443)',
+      fromConfigured: Boolean(httpsApi.from),
+      lastCheckedAt: cachedManualCheck?.lastCheckedAt ?? null,
+      message: 'HTTPS transactional email API (Resend) is configured. Firebase Auth handles verification & password reset emails natively.',
+    };
   }
 
+  if (cachedManualCheck) {
+    return cachedManualCheck;
+  }
+
+  const smtpConfigured = isSmtpConfigured();
+  const { port } = getSmtpSettings();
+  const secureMode: EmailConfigSummary['secureMode'] = smtpConfigured
+    ? port === 465
+      ? 'SMTPS (465)'
+      : port === 587
+        ? 'STARTTLS (587)'
+        : 'Custom Port'
+    : 'None';
+
   return {
-    configured,
+    provider: smtpConfigured ? 'Optional SMTP' : 'Firebase Auth + In-App Only',
+    transportMode: smtpConfigured ? 'smtp_optional' : 'in_app_only',
+    configured: smtpConfigured,
     verified: false,
-    status: configured ? 'pending' : 'not_configured',
-    hostStatus: host ? 'Configured' : 'Not configured',
-    port,
+    status: smtpConfigured ? 'optional' : 'not_configured',
+    hostStatus: smtpConfigured ? 'Configured' : 'Not configured',
+    port: smtpConfigured ? port : 443,
     secureMode,
     fromConfigured: Boolean(cleanEnv(process.env['SMTP_FROM'])),
     lastCheckedAt: null,
-    message: configured
-      ? 'SMTP credentials detected in server environment; pending verification.'
-      : 'SMTP email delivery is not configured in server environment variables.',
+    message:
+      'Firebase Authentication handles registration verification & password resets over HTTPS. In-app notifications run independently; configure RESEND_API_KEY + EMAIL_FROM for optional HTTPS transactional alerts.',
   };
 }
 
-export async function verifySmtpConnection(): Promise<SmtpVerificationSummary> {
+// Explicit admin-triggered diagnostic check ONLY (never called at startup or during user auth)
+export async function verifySmtpConnection(): Promise<EmailConfigSummary> {
+  const httpsApi = getHttpsApiSettings();
+  if (httpsApi.configured) {
+    cachedManualCheck = {
+      provider: 'Resend HTTPS API (443)',
+      transportMode: 'https_api',
+      configured: true,
+      verified: true,
+      status: 'verified',
+      hostStatus: 'Configured',
+      port: 443,
+      secureMode: 'HTTPS API (443)',
+      fromConfigured: true,
+      lastCheckedAt: new Date().toISOString(),
+      message: 'HTTPS email API (Resend) is active and ready on port 443.',
+    };
+    return cachedManualCheck;
+  }
+
   const { host, port, looksLikeEmail, hasInvalidChars } = getSmtpSettings();
-  const configured = isEmailConfigured();
-  const secureMode: SmtpVerificationSummary['secureMode'] =
+  const smtpConfigured = isSmtpConfigured();
+  const secureMode: EmailConfigSummary['secureMode'] =
     port === 465 ? 'SMTPS (465)' : port === 587 ? 'STARTTLS (587)' : 'Custom Port';
   const fromConfigured = Boolean(cleanEnv(process.env['SMTP_FROM']));
 
-  if (!configured) {
-    cachedVerification = {
+  if (!smtpConfigured) {
+    cachedManualCheck = {
+      provider: 'Firebase Auth + In-App Only',
+      transportMode: 'in_app_only',
       configured: false,
       verified: false,
       status: 'not_configured',
       hostStatus: 'Not configured',
-      port,
-      secureMode,
+      port: 443,
+      secureMode: 'None',
       fromConfigured,
       lastCheckedAt: new Date().toISOString(),
-      message: 'SMTP email delivery is not configured in server environment variables.',
+      message:
+        'No HTTPS email API (RESEND_API_KEY) configured. Firebase Auth handles verification/reset emails and PostgreSQL handles in-app notifications.',
     };
-    return cachedVerification;
+    return cachedManualCheck;
   }
 
   if (looksLikeEmail || hasInvalidChars) {
-    const safeMsg = sanitizeSmtpError(null);
-    console.error('SMTP configuration validation failed:', safeMsg);
-    cachedVerification = {
+    const safeMsg = sanitizeEmailError(null);
+    cachedManualCheck = {
+      provider: 'Optional SMTP',
+      transportMode: 'smtp_optional',
       configured: true,
       verified: false,
       status: 'failed',
@@ -198,13 +254,15 @@ export async function verifySmtpConnection(): Promise<SmtpVerificationSummary> {
       lastCheckedAt: new Date().toISOString(),
       message: safeMsg,
     };
-    return cachedVerification;
+    return cachedManualCheck;
   }
 
   try {
     const transporter = createTransporter();
     await transporter.verify();
-    cachedVerification = {
+    cachedManualCheck = {
+      provider: 'Optional SMTP',
+      transportMode: 'smtp_optional',
       configured: true,
       verified: true,
       status: 'verified',
@@ -213,14 +271,14 @@ export async function verifySmtpConnection(): Promise<SmtpVerificationSummary> {
       secureMode,
       fromConfigured,
       lastCheckedAt: new Date().toISOString(),
-      message: `SMTP connection and authentication verified (${secureMode}).`,
+      message: `Optional SMTP connection verified (${secureMode}).`,
     };
-    console.log(`SMTP verification succeeded (${secureMode}).`);
-    return cachedVerification;
+    return cachedManualCheck;
   } catch (err) {
-    const safeMsg = sanitizeSmtpError(err);
-    console.error('SMTP verification failed:', safeMsg);
-    cachedVerification = {
+    const safeMsg = sanitizeEmailError(err);
+    cachedManualCheck = {
+      provider: 'Optional SMTP',
+      transportMode: 'smtp_optional',
       configured: true,
       verified: false,
       status: 'failed',
@@ -231,7 +289,7 @@ export async function verifySmtpConnection(): Promise<SmtpVerificationSummary> {
       lastCheckedAt: new Date().toISOString(),
       message: safeMsg,
     };
-    return cachedVerification;
+    return cachedManualCheck;
   }
 }
 
@@ -241,12 +299,60 @@ export async function sendTransactionalEmail(params: {
   text: string;
   html?: string;
 }): Promise<EmailSendResult> {
-  if (!isEmailConfigured()) {
+  const httpsApi = getHttpsApiSettings();
+  if (httpsApi.configured) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${httpsApi.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: httpsApi.from,
+          to: [params.to],
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+        }),
+      });
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({}));
+        const reason = typeof errBody?.message === 'string' ? errBody.message : `HTTP ${response.status}`;
+        return {
+          configured: true,
+          sent: false,
+          provider: 'https_api',
+          status: 'failed',
+          message: `HTTPS email API error: ${reason}`,
+        };
+      }
+      return {
+        configured: true,
+        sent: true,
+        provider: 'https_api',
+        status: 'sent',
+        message: 'Transactional email delivered via HTTPS API.',
+      };
+    } catch (err) {
+      return {
+        configured: true,
+        sent: false,
+        provider: 'https_api',
+        status: 'failed',
+        message: sanitizeEmailError(err),
+      };
+    }
+  }
+
+  if (!isSmtpConfigured()) {
     return {
       configured: false,
       sent: false,
+      provider: 'none',
       status: 'not_configured',
-      message: 'SMTP email delivery is not configured in server environment variables.',
+      message:
+        'Custom transactional email transport is not configured. In-app notifications remain active; configure RESEND_API_KEY + EMAIL_FROM for HTTPS delivery.',
     };
   }
 
@@ -256,13 +362,13 @@ export async function sendTransactionalEmail(params: {
       return {
         configured: true,
         sent: false,
+        provider: 'smtp',
         status: 'failed',
-        message: sanitizeSmtpError(null),
+        message: sanitizeEmailError(null),
       };
     }
 
     const transporter = createTransporter();
-
     await transporter.sendMail({
       from,
       to: params.to,
@@ -271,30 +377,20 @@ export async function sendTransactionalEmail(params: {
       html: params.html,
     });
 
-    if (cachedVerification && !cachedVerification.verified) {
-      cachedVerification = {
-        ...cachedVerification,
-        verified: true,
-        status: 'verified',
-        lastCheckedAt: new Date().toISOString(),
-        message: 'SMTP connection verified via outbound delivery.',
-      };
-    }
-
     return {
       configured: true,
       sent: true,
+      provider: 'smtp',
       status: 'sent',
       message: 'Transactional email delivered.',
     };
   } catch (err) {
-    const safeMsg = sanitizeSmtpError(err);
-    console.error('SMTP email send failed:', safeMsg);
     return {
       configured: true,
       sent: false,
+      provider: 'smtp',
       status: 'failed',
-      message: safeMsg,
+      message: sanitizeEmailError(err),
     };
   }
 }

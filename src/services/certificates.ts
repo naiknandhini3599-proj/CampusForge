@@ -83,8 +83,34 @@ export async function buildCertificatePdfBuffer(params: {
     color: rgb(0.91, 0.416, 0.314),
   });
 
+  // Top-right geometric CampusForge emblem (Deep Plum badge + Lavender/Coral C + Pillars)
+  const badgeX = width - 118;
+  const badgeY = height - 112;
+  page.drawRectangle({
+    x: badgeX,
+    y: badgeY,
+    width: 56,
+    height: 56,
+    color: rgb(0.188, 0.125, 0.267),
+    borderColor: rgb(0.714, 0.612, 1),
+    borderWidth: 1.5,
+  });
+  page.drawSvgPath(
+    'M 36 14 L 30 9 H 18 L 9 18 V 34 L 18 43 H 30 L 36 38',
+    {
+      x: badgeX + 4,
+      y: badgeY + 52,
+      scale: 0.9,
+      borderColor: rgb(0.91, 0.416, 0.314),
+      borderWidth: 4.5,
+    },
+  );
+  page.drawRectangle({ x: badgeX + 22, y: badgeY + 17, width: 5, height: 13, color: rgb(0.973, 0.953, 1) });
+  page.drawRectangle({ x: badgeX + 30, y: badgeY + 17, width: 5, height: 19, color: rgb(0.714, 0.612, 1) });
+  page.drawCircle({ x: badgeX + 44, y: badgeY + 37, size: 3.2, color: rgb(1, 0.706, 0.467) });
+
   const collegeLabel = (params.collegeName || 'Verified Partner Institution').toUpperCase();
-  page.drawText(collegeLabel.slice(0, 64), {
+  page.drawText(collegeLabel.slice(0, 56), {
     x: 60,
     y: height - 98,
     size: 13,

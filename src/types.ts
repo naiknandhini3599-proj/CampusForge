@@ -33,9 +33,23 @@ export type AppRoute =
   | '/student/studyhub'
   | '/student/certificates'
   | '/student/saved'
+  | '/student/role-requests'
   | '/student/notifications'
   | '/student/profile'
   | '/student/settings'
+  // Faculty Workspace
+  | '/faculty/dashboard'
+  | '/faculty/classes'
+  | '/faculty/students'
+  | '/faculty/supervision'
+  | '/faculty/reviews'
+  | '/faculty/announcements'
+  | '/faculty/mentorship'
+  | '/faculty/events'
+  | '/faculty/performance'
+  | '/faculty/notifications'
+  | '/faculty/profile'
+  | '/faculty/settings'
   // Event Organizer Workspace
   | '/organizer/dashboard'
   | '/organizer/events/create'
@@ -72,6 +86,9 @@ export type AppRoute =
   | '/college-admin/dashboard'
   | '/college-admin/profile'
   | '/college-admin/verification'
+  | '/college-admin/students'
+  | '/college-admin/faculty'
+  | '/college-admin/role-requests'
   | '/college-admin/organizers'
   | '/college-admin/applications'
   | '/college-admin/permissions'
@@ -106,6 +123,7 @@ export type AppRoute =
 
 export type UserRole =
   | 'student'
+  | 'faculty'
   | 'college_organizer'
   | 'club_coordinator'
   | 'college_admin'
@@ -135,6 +153,7 @@ export interface UserProfile {
   collegeId?: number | null;
   collegeName: string;
   department: string;
+  course?: string;
   academicYear: string;
   studentIdNumber?: string;
   bio: string;
@@ -451,3 +470,68 @@ export interface CollabRequest {
   sender?: UserProfile;
   receiver?: UserProfile;
 }
+
+export interface RoleRequestItem {
+  id: number;
+  userId: number;
+  collegeId: number;
+  collegeName?: string;
+  applicantName?: string;
+  applicantEmail?: string;
+  requestedRole: 'faculty' | 'college_organizer' | 'club_coordinator';
+  department: string;
+  designation: string;
+  academicId: string;
+  verificationNote: string;
+  documentFileId?: number | null;
+  documentName?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewerId?: number | null;
+  reviewNotes?: string;
+  reviewedAt?: string | null;
+  createdAt: string;
+}
+
+export interface FacultyClassItem {
+  id: number;
+  facultyId: number;
+  collegeId: number;
+  className: string;
+  courseCode: string;
+  department: string;
+  semester: string;
+  scheduleText: string;
+  roomOrLink: string;
+  createdAt: string;
+}
+
+export interface FacultyProjectReviewItem {
+  id: number;
+  projectId: number;
+  facultyId: number;
+  collegeId: number;
+  rating: number;
+  milestoneStatus: 'Reviewed' | 'Approved' | 'Needs Revision';
+  feedback: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FacultyMentorshipItem {
+  id: number;
+  studentId: number;
+  studentName?: string;
+  studentEmail?: string;
+  studentDepartment?: string;
+  facultyId: number;
+  facultyName?: string;
+  collegeId: number;
+  projectId?: number | null;
+  projectTitle?: string;
+  topic: string;
+  message: string;
+  status: 'pending' | 'accepted' | 'declined' | 'completed';
+  responseNotes: string;
+  createdAt: string;
+}
+
