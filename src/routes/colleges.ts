@@ -12,6 +12,8 @@ import {
   collegeMemberships,
   colleges,
   collegeVerificationRequests,
+  DEFAULT_COLLEGE_APPROVAL_POLICY,
+  DEFAULT_COLLEGE_CLUB_HIERARCHY_POLICY,
   eventApprovals,
   eventAttendance,
   eventProposals,
@@ -436,8 +438,8 @@ collegesRouter.get(
       res.json({
         college: collegeRows[0] || null,
         policies: {
-          approvalPolicy: collegeRows[0]?.approvalPolicy || null,
-          clubHierarchyPolicy: collegeRows[0]?.clubHierarchyPolicy || null,
+          approvalPolicy: collegeRows[0]?.approvalPolicy ?? DEFAULT_COLLEGE_APPROVAL_POLICY,
+          clubHierarchyPolicy: collegeRows[0]?.clubHierarchyPolicy ?? DEFAULT_COLLEGE_CLUB_HIERARCHY_POLICY,
         },
         students,
         faculty,
@@ -803,9 +805,15 @@ collegesRouter.patch(
         return;
       }
 
-      if ((decision === 'approve' || decision === 'publish') && event.collegeId && event.clubId && !req.body?.overrideFacultyApproval) {
+      if ((decision === 'approve' || decision === 'publish') && event.collegeId && !req.body?.overrideFacultyApproval) {
         const colRows = await db.select().from(colleges).where(eq(colleges.id, event.collegeId)).limit(1);
-        if (colRows[0]?.approvalPolicy?.requireFacultyApprovalForClubEvents) {
+        const policy = colRows[0]?.approvalPolicy ?? DEFAULT_COLLEGE_APPROVAL_POLICY;
+        const requiresFacultyApproval =
+          (Boolean(event.clubId) && Boolean(policy.requireFacultyApprovalForClubEvents)) ||
+          (['faculty_then_admin', 'coordinator_then_faculty_admin'].includes(policy.workflowType) &&
+            (Boolean(event.facultyAdvisorId) || Boolean(event.clubId)));
+
+        if (requiresFacultyApproval) {
           const facApprovals = await db
             .select()
             .from(eventApprovals)
@@ -819,7 +827,7 @@ collegesRouter.patch(
             .limit(1);
           if (!facApprovals[0]) {
             res.status(400).json({
-              error: 'College policy requires Faculty Advisor approval before College Admin approval for club events (pass overrideFacultyApproval: true to override).',
+              error: 'College policy requires Faculty Advisor approval before College Admin approval (pass overrideFacultyApproval: true to override).',
             });
             return;
           }
@@ -1464,8 +1472,8 @@ collegesRouter.get(
       }
       res.json({
         collegeId: targetCollegeId,
-        approvalPolicy: rows[0].approvalPolicy,
-        clubHierarchyPolicy: rows[0].clubHierarchyPolicy,
+        approvalPolicy: rows[0].approvalPolicy ?? DEFAULT_COLLEGE_APPROVAL_POLICY,
+        clubHierarchyPolicy: rows[0].clubHierarchyPolicy ?? DEFAULT_COLLEGE_CLUB_HIERARCHY_POLICY,
       });
     } catch (err) {
       console.error('GET /api/college-admin/policies failed:', err);
@@ -1499,6 +1507,8 @@ collegesRouter.put(
         return;
       }
 
+      const currentApproval = existing.approvalPolicy ?? DEFAULT_COLLEGE_APPROVAL_POLICY;
+      const currentClub = existing.clubHierarchyPolicy ?? DEFAULT_COLLEGE_CLUB_HIERARCHY_POLICY;
       const validWorkflows = ['standard', 'faculty_then_admin', 'coordinator_then_faculty_admin', 'direct_admin'] as const;
       const incomingApproval = b.approvalPolicy || {};
       const incomingClub = b.clubHierarchyPolicy || {};
@@ -1506,38 +1516,38 @@ collegesRouter.put(
       const nextApprovalPolicy = {
         workflowType: validWorkflows.includes(incomingApproval.workflowType)
           ? incomingApproval.workflowType
-          : existing.approvalPolicy.workflowType,
+          : currentApproval.workflowType,
         requireFacultyAdvisorForClubs:
           incomingApproval.requireFacultyAdvisorForClubs !== undefined
             ? Boolean(incomingApproval.requireFacultyAdvisorForClubs)
-            : existing.approvalPolicy.requireFacultyAdvisorForClubs,
+            : currentApproval.requireFacultyAdvisorForClubs,
         requireFacultyApprovalForClubEvents:
           incomingApproval.requireFacultyApprovalForClubEvents !== undefined
             ? Boolean(incomingApproval.requireFacultyApprovalForClubEvents)
-            : existing.approvalPolicy.requireFacultyApprovalForClubEvents,
+            : currentApproval.requireFacultyApprovalForClubEvents,
         allowOrganizerDirectPublish:
           incomingApproval.allowOrganizerDirectPublish !== undefined
             ? Boolean(incomingApproval.allowOrganizerDirectPublish)
-            : existing.approvalPolicy.allowOrganizerDirectPublish,
+            : currentApproval.allowOrganizerDirectPublish,
         allowCoordinatorVolunteerSelection:
           incomingApproval.allowCoordinatorVolunteerSelection !== undefined
             ? Boolean(incomingApproval.allowCoordinatorVolunteerSelection)
-            : existing.approvalPolicy.allowCoordinatorVolunteerSelection,
+            : currentApproval.allowCoordinatorVolunteerSelection,
       };
 
       const nextClubPolicy = {
         allowClubMemberJoinAutoApprove:
           incomingClub.allowClubMemberJoinAutoApprove !== undefined
             ? Boolean(incomingClub.allowClubMemberJoinAutoApprove)
-            : existing.clubHierarchyPolicy.allowClubMemberJoinAutoApprove,
+            : currentClub.allowClubMemberJoinAutoApprove,
         allowCoordinatorPromoteVolunteerLeader:
           incomingClub.allowCoordinatorPromoteVolunteerLeader !== undefined
             ? Boolean(incomingClub.allowCoordinatorPromoteVolunteerLeader)
-            : existing.clubHierarchyPolicy.allowCoordinatorPromoteVolunteerLeader,
+            : currentClub.allowCoordinatorPromoteVolunteerLeader,
         requireFacultyForVolunteerLeader:
           incomingClub.requireFacultyForVolunteerLeader !== undefined
             ? Boolean(incomingClub.requireFacultyForVolunteerLeader)
-            : existing.clubHierarchyPolicy.requireFacultyForVolunteerLeader,
+            : currentClub.requireFacultyForVolunteerLeader,
       };
 
       const [updated] = await db

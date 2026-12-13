@@ -1,4 +1,5 @@
 import { db } from './index.ts';
+import { ensureSchemaMigrations } from './migrate.ts';
 import { eventCategories, roles } from './schema.ts';
 
 /**
@@ -86,6 +87,7 @@ const OFFICIAL_EVENT_CATEGORIES = [
 export async function ensureSystemTaxonomy(): Promise<void> {
   if (!taxonomyPromise) {
     taxonomyPromise = (async () => {
+      await ensureSchemaMigrations();
       for (const role of SYSTEM_ROLES) {
         await db.insert(roles).values(role).onConflictDoNothing();
       }

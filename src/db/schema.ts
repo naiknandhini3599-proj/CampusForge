@@ -94,6 +94,20 @@ export interface CollegeClubHierarchyPolicy {
   requireFacultyForVolunteerLeader: boolean;
 }
 
+export const DEFAULT_COLLEGE_APPROVAL_POLICY: CollegeApprovalPolicy = {
+  workflowType: 'standard',
+  requireFacultyAdvisorForClubs: false,
+  requireFacultyApprovalForClubEvents: false,
+  allowOrganizerDirectPublish: false,
+  allowCoordinatorVolunteerSelection: true,
+};
+
+export const DEFAULT_COLLEGE_CLUB_HIERARCHY_POLICY: CollegeClubHierarchyPolicy = {
+  allowClubMemberJoinAutoApprove: false,
+  allowCoordinatorPromoteVolunteerLeader: true,
+  requireFacultyForVolunteerLeader: false,
+};
+
 export const colleges = pgTable(
   'colleges',
   {
@@ -114,21 +128,11 @@ export const colleges = pgTable(
     approvalPolicy: jsonb('approval_policy')
       .$type<CollegeApprovalPolicy>()
       .notNull()
-      .default({
-        workflowType: 'standard',
-        requireFacultyAdvisorForClubs: false,
-        requireFacultyApprovalForClubEvents: false,
-        allowOrganizerDirectPublish: false,
-        allowCoordinatorVolunteerSelection: true,
-      }),
+      .default(DEFAULT_COLLEGE_APPROVAL_POLICY),
     clubHierarchyPolicy: jsonb('club_hierarchy_policy')
       .$type<CollegeClubHierarchyPolicy>()
       .notNull()
-      .default({
-        allowClubMemberJoinAutoApprove: false,
-        allowCoordinatorPromoteVolunteerLeader: true,
-        requireFacultyForVolunteerLeader: false,
-      }),
+      .default(DEFAULT_COLLEGE_CLUB_HIERARCHY_POLICY),
     createdBy: integer('created_by'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),

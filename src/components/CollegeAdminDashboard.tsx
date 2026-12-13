@@ -859,7 +859,7 @@ export function CollegeAdminDashboard({
   const pendingMembershipRequests = memberships.filter((m) => m.status === 'pending');
   const pendingRoleRequests = roleRequestsList.filter((r) => r.status === 'pending');
   const approvedOrganizers = memberships.filter((m) => m.status === 'approved' && m.membershipRole !== 'student');
-  const pendingEventReviews = eventsList.filter((e) => ['Pending Approval', 'Changes Requested', 'Draft'].includes(e.status));
+  const pendingEventReviews = eventsList.filter((e) => ['Pending Approval', 'Under Review', 'Changes Requested', 'Draft'].includes(e.status));
   const pendingProposals = proposals.filter((p) => p.status === 'Pending Review');
 
   const chartData = eventsList.slice(0, 8).map((e) => ({

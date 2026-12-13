@@ -13,6 +13,7 @@ import {
   clubMembers,
   clubs,
   colleges,
+  DEFAULT_COLLEGE_APPROVAL_POLICY,
   eventApprovals,
   eventAttendance,
   eventCategories,
@@ -281,7 +282,22 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
       }
     }
 
-    const requestedFacultyAdvisorId = Number(b.facultyAdvisorId) > 0 ? Number(b.facultyAdvisorId) : null;
+    let effectiveFacultyAdvisorId = Number(b.facultyAdvisorId) > 0 ? Number(b.facultyAdvisorId) : null;
+    if (!effectiveFacultyAdvisorId && targetClubId) {
+      const clubRows = await db.select().from(clubs).where(eq(clubs.id, targetClubId)).limit(1);
+      if (clubRows[0]?.facultyAdvisorId) {
+        effectiveFacultyAdvisorId = clubRows[0].facultyAdvisorId;
+      }
+    }
+
+    let collegeApprovalPolicy = DEFAULT_COLLEGE_APPROVAL_POLICY;
+    if (targetCollegeId) {
+      const colRows = await db.select().from(colleges).where(eq(colleges.id, targetCollegeId)).limit(1);
+      if (colRows[0]?.approvalPolicy) {
+        collegeApprovalPolicy = colRows[0].approvalPolicy;
+      }
+    }
+
     const requestedVolunteerCount =
       b.requiredVolunteerCount !== undefined ? Math.max(0, Math.min(2000, Number(b.requiredVolunteerCount) || 0)) : 0;
 
@@ -303,7 +319,7 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
         onlineAccessNotes: String(b.onlineAccessNotes || '').trim().slice(0, 500),
         organizer: String(b.organizer || profile.collegeName || profile.fullName).trim().slice(0, 160),
         organizerId: profile.id,
-        facultyAdvisorId: requestedFacultyAdvisorId,
+        facultyAdvisorId: effectiveFacultyAdvisorId,
         registrationOpensAt: String(b.registrationOpensAt || '').slice(0, 30),
         registrationDeadline: String(b.registrationDeadline || b.eventDate),
         eligibility: ['all_colleges', 'college_only', 'selected_departments'].includes(b.eligibility)
@@ -326,12 +342,17 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
       .returning();
 
     if (['Pending Approval', 'Submitted'].includes(requestedStatus) && targetCollegeId) {
+      const needsFacultyReview =
+        Boolean(effectiveFacultyAdvisorId) ||
+        (Boolean(targetClubId) && Boolean(collegeApprovalPolicy.requireFacultyApprovalForClubEvents)) ||
+        ['faculty_then_admin', 'coordinator_then_faculty_admin'].includes(collegeApprovalPolicy.workflowType);
+
       await db.insert(eventApprovals).values({
         eventId: created.id,
         collegeId: targetCollegeId,
         reviewerId: profile.id,
         reviewerRole: profile.role,
-        stage: requestedFacultyAdvisorId ? 'faculty_review' : 'admin_review',
+        stage: needsFacultyReview ? 'faculty_review' : 'admin_review',
         decision: 'submitted',
         comments: 'Event submitted for institutional review.',
       });
@@ -349,9 +370,9 @@ eventsAndOperationsRouter.post('/api/events', requireAuth, async (req: AuthReque
           '/college-admin/approvals',
         );
       }
-      if (requestedFacultyAdvisorId) {
+      if (effectiveFacultyAdvisorId) {
         await createNotification(
-          requestedFacultyAdvisorId,
+          effectiveFacultyAdvisorId,
           'event_approval',
           'Event Assigned for Faculty Review',
           `${profile.fullName} listed you as Faculty Advisor on "${created.title}".`,
@@ -404,18 +425,44 @@ eventsAndOperationsRouter.post('/api/events/:id/submit', requireAuth, async (req
       return;
     }
 
+    let effectiveFacultyAdvisorId = existing.facultyAdvisorId;
+    if (!effectiveFacultyAdvisorId && existing.clubId) {
+      const clubRows = await db.select().from(clubs).where(eq(clubs.id, existing.clubId)).limit(1);
+      if (clubRows[0]?.facultyAdvisorId) {
+        effectiveFacultyAdvisorId = clubRows[0].facultyAdvisorId;
+      }
+    }
+
+    let collegeApprovalPolicy = DEFAULT_COLLEGE_APPROVAL_POLICY;
+    if (existing.collegeId) {
+      const colRows = await db.select().from(colleges).where(eq(colleges.id, existing.collegeId)).limit(1);
+      if (colRows[0]?.approvalPolicy) {
+        collegeApprovalPolicy = colRows[0].approvalPolicy;
+      }
+    }
+
     const [updated] = await db
       .update(events)
-      .set({ status: 'Pending Approval', submittedAt: new Date(), updatedAt: new Date() })
+      .set({
+        status: 'Pending Approval',
+        facultyAdvisorId: effectiveFacultyAdvisorId,
+        submittedAt: new Date(),
+        updatedAt: new Date(),
+      })
       .where(eq(events.id, eventId))
       .returning();
+
+    const needsFacultyReview =
+      Boolean(effectiveFacultyAdvisorId) ||
+      (Boolean(existing.clubId) && Boolean(collegeApprovalPolicy.requireFacultyApprovalForClubEvents)) ||
+      ['faculty_then_admin', 'coordinator_then_faculty_admin'].includes(collegeApprovalPolicy.workflowType);
 
     await db.insert(eventApprovals).values({
       eventId,
       collegeId: existing.collegeId,
       reviewerId: profile.id,
       reviewerRole: profile.role,
-      stage: existing.facultyAdvisorId ? 'faculty_review' : 'admin_review',
+      stage: needsFacultyReview ? 'faculty_review' : 'admin_review',
       decision: 'submitted',
       comments: 'Submitted for college approval workflow.',
     });
@@ -434,6 +481,15 @@ eventsAndOperationsRouter.post('/api/events/:id/submit', requireAuth, async (req
           '/college-admin/approvals',
         );
       }
+    }
+    if (effectiveFacultyAdvisorId) {
+      await createNotification(
+        effectiveFacultyAdvisorId,
+        'event_approval',
+        'Event Assigned for Faculty Review',
+        `${profile.fullName} submitted "${updated.title}" for Faculty Advisor review.`,
+        '/faculty/approvals',
+      );
     }
 
     await logAudit({

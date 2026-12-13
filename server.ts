@@ -56,8 +56,12 @@ app.use(adminRouter);
 app.use(facultyRouter);
 
 async function startServer() {
-  // Ensure static system roles & 14 official event categories (zero fake user/college/event data)
-  void ensureSystemTaxonomy();
+  // Run idempotent PostgreSQL schema sync (when DB is configured) & static system taxonomy
+  try {
+    await ensureSystemTaxonomy();
+  } catch (err) {
+    console.error('Startup database initialization warning:', err);
+  }
 
   const httpServer = http.createServer(app);
 

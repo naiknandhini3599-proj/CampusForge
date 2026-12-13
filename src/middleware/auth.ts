@@ -455,8 +455,13 @@ export async function canManageEventAction(
       if (perm && perm.status !== 'active') {
         return { allowed: false, reason: 'Your organizer permissions for this college have been revoked.' };
       }
+      const requiresMultiStageApproval =
+        ['faculty_then_admin', 'coordinator_then_faculty_admin'].includes(college.approvalPolicy?.workflowType || 'standard') ||
+        (Boolean(options.clubId) && Boolean(college.approvalPolicy?.requireFacultyApprovalForClubEvents));
       const canCreateEvents = perm ? perm.canCreateEvents : true;
-      const canPublishDirectly = perm ? perm.canPublishDirectly : false;
+      const canPublishDirectly = requiresMultiStageApproval
+        ? false
+        : Boolean((perm ? perm.canPublishDirectly : false) || college.approvalPolicy?.allowOrganizerDirectPublish);
       const canManageVolunteers = perm ? perm.canManageVolunteers : true;
       const canVerifyAttendance = perm ? perm.canVerifyAttendance : true;
       const canIssueCertificates = perm ? perm.canIssueCertificates : true;
@@ -468,7 +473,9 @@ export async function canManageEventAction(
         return {
           allowed: false,
           canPublishDirectly: false,
-          reason: 'Direct event publishing requires College Admin approval. Submit your event for review.',
+          reason: requiresMultiStageApproval
+            ? 'Your college approval policy requires Faculty/Admin review before publishing this event.'
+            : 'Direct event publishing requires College Admin approval. Submit your event for review.',
         };
       }
       if (options.action === 'manage_volunteers' && !canManageVolunteers) {
@@ -502,13 +509,20 @@ export async function canManageEventAction(
       .from(organizerPermissions)
       .where(and(eq(organizerPermissions.collegeId, targetCollegeId), eq(organizerPermissions.userId, profile.id)))
       .limit(1);
-    const canPublishDirectly = Boolean(permRows[0]?.status === 'active' && permRows[0]?.canPublishDirectly);
+    const requiresFacultyForClub =
+      Boolean(college.approvalPolicy?.requireFacultyApprovalForClubEvents) ||
+      ['faculty_then_admin', 'coordinator_then_faculty_admin'].includes(college.approvalPolicy?.workflowType || 'standard');
+    const canPublishDirectly = requiresFacultyForClub
+      ? false
+      : Boolean(permRows[0]?.status === 'active' && permRows[0]?.canPublishDirectly);
 
     if (options.action === 'publish_direct' && !canPublishDirectly) {
       return {
         allowed: false,
         canPublishDirectly: false,
-        reason: 'Club events must be submitted for College Admin approval before publishing.',
+        reason: requiresFacultyForClub
+          ? 'College policy requires Faculty Advisor and College Admin approval before publishing club events.'
+          : 'Club events must be submitted for College Admin approval before publishing.',
       };
     }
     if (options.action === 'issue_certificates') {

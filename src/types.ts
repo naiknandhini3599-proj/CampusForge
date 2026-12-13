@@ -270,6 +270,8 @@ export interface CollegeItem {
   logoUrl: string;
   verificationStatus: string;
   isVerified: boolean;
+  approvalPolicy?: CollegePolicyConfig['approvalPolicy'];
+  clubHierarchyPolicy?: CollegePolicyConfig['clubHierarchyPolicy'];
   memberCount?: number;
   eventsCount?: number;
   clubsCount?: number;
