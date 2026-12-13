@@ -1,0 +1,453 @@
+export type AppRoute =
+  | '/'
+  | '/auth'
+  | '/verify'
+  // Legacy compatibility routes (mapped cleanly per active role)
+  | '/dashboard'
+  | '/campus'
+  | '/volunteers'
+  | '/certificates'
+  | '/ideaforge'
+  | '/teamup'
+  | '/showcase'
+  | '/studyhub'
+  | '/projects'
+  | '/notifications'
+  | '/profile'
+  | '/organizer'
+  | '/college-admin'
+  | '/admin'
+  // Student Workspace
+  | '/student/dashboard'
+  | '/student/events'
+  | '/student/registrations'
+  | '/student/competitions'
+  | '/student/volunteer-opportunities'
+  | '/student/volunteering'
+  | '/student/clubs'
+  | '/student/proposals'
+  | '/student/ideaforge'
+  | '/student/projects'
+  | '/student/teamup'
+  | '/student/showcase'
+  | '/student/studyhub'
+  | '/student/certificates'
+  | '/student/saved'
+  | '/student/notifications'
+  | '/student/profile'
+  | '/student/settings'
+  // Event Organizer Workspace
+  | '/organizer/dashboard'
+  | '/organizer/events/create'
+  | '/organizer/events'
+  | '/organizer/drafts'
+  | '/organizer/pending-approvals'
+  | '/organizer/registrations'
+  | '/organizer/participants'
+  | '/organizer/attendance'
+  | '/organizer/volunteers'
+  | '/organizer/certificates'
+  | '/organizer/announcements'
+  | '/organizer/analytics'
+  | '/organizer/reports'
+  | '/organizer/profile'
+  | '/organizer/settings'
+  | '/organizer/notifications'
+  // Club Coordinator Workspace
+  | '/club/dashboard'
+  | '/club/my-clubs'
+  | '/club/profile'
+  | '/club/members'
+  | '/club/requests'
+  | '/club/events/create'
+  | '/club/events'
+  | '/club/announcements'
+  | '/club/volunteers'
+  | '/club/records'
+  | '/club/reports'
+  | '/club/notifications'
+  | '/club/user-profile'
+  | '/club/settings'
+  // College Admin Workspace
+  | '/college-admin/dashboard'
+  | '/college-admin/profile'
+  | '/college-admin/verification'
+  | '/college-admin/organizers'
+  | '/college-admin/applications'
+  | '/college-admin/permissions'
+  | '/college-admin/coordinators'
+  | '/college-admin/clubs'
+  | '/college-admin/events'
+  | '/college-admin/approvals'
+  | '/college-admin/announcements'
+  | '/college-admin/reports'
+  | '/college-admin/analytics'
+  | '/college-admin/audit'
+  | '/college-admin/notifications'
+  | '/college-admin/settings'
+  // Platform Admin Workspace
+  | '/platform-admin/dashboard'
+  | '/platform-admin/colleges'
+  | '/platform-admin/verifications'
+  | '/platform-admin/users'
+  | '/platform-admin/roles'
+  | '/platform-admin/organizer-approvals'
+  | '/platform-admin/clubs'
+  | '/platform-admin/events'
+  | '/platform-admin/moderation'
+  | '/platform-admin/reports'
+  | '/platform-admin/certificates'
+  | '/platform-admin/announcements'
+  | '/platform-admin/analytics'
+  | '/platform-admin/audit-logs'
+  | '/platform-admin/system-health'
+  | '/platform-admin/notifications'
+  | '/platform-admin/settings';
+
+export type UserRole =
+  | 'student'
+  | 'college_organizer'
+  | 'club_coordinator'
+  | 'college_admin'
+  | 'platform_admin';
+
+export interface OrganizerPermissionsInfo {
+  canCreateEvents: boolean;
+  canPublishDirectly: boolean;
+  canManageVolunteers: boolean;
+  canIssueCertificates: boolean;
+  canManageClubs: boolean;
+  canVerifyAttendance: boolean;
+  isFacultyCoordinator: boolean;
+  status: string;
+}
+
+export interface UserProfile {
+  id: number;
+  uid?: string;
+  email?: string;
+  fullName: string;
+  role: UserRole;
+  authorizedRoles?: UserRole[];
+  assignedClubIds?: number[];
+  organizerPermissions?: OrganizerPermissionsInfo | null;
+  accountStatus?: string;
+  collegeId?: number | null;
+  collegeName: string;
+  department: string;
+  academicYear: string;
+  studentIdNumber?: string;
+  bio: string;
+  skills: string[];
+  interests: string[];
+  avatarUrl: string;
+  portfolioUrl: string;
+  githubUrl: string;
+  linkedinUrl: string;
+  emailVerified?: boolean;
+  profileCompleted?: boolean;
+}
+
+export interface EventProposalItem {
+  id: number;
+  proposerId: number;
+  proposerName?: string;
+  proposerEmail?: string;
+  collegeId?: number | null;
+  clubId?: number | null;
+  clubName?: string;
+  title: string;
+  description: string;
+  category: string;
+  format: 'Online' | 'Offline' | 'Hybrid';
+  proposedDate: string;
+  venue: string;
+  expectedCapacity: number;
+  objectives: string;
+  status: 'Pending Review' | 'Approved' | 'Changes Requested' | 'Rejected' | 'Converted';
+  reviewNotes: string;
+  convertedEventId?: number | null;
+  createdAt: string;
+}
+
+export interface UserSettings {
+  id: number;
+  userId: number;
+  emailNotifications: boolean;
+  eventReminders: boolean;
+  teamInviteAlerts: boolean;
+  profileVisibility: 'campus' | 'connections' | 'private';
+  showCollegePublicly: boolean;
+}
+
+export interface CollegeItem {
+  id: number;
+  name: string;
+  shortCode: string;
+  domain: string;
+  city: string;
+  state: string;
+  country: string;
+  website: string;
+  description: string;
+  logoUrl: string;
+  verificationStatus: string;
+  isVerified: boolean;
+  memberCount?: number;
+  eventsCount?: number;
+  clubsCount?: number;
+  createdAt?: string;
+}
+
+export interface CampusEvent {
+  id: number;
+  collegeId?: number | null;
+  collegeName?: string;
+  collegeVerified?: boolean;
+  clubId?: number | null;
+  title: string;
+  description: string;
+  category: string;
+  format: 'Online' | 'Offline' | 'Hybrid';
+  status: string;
+  eventDate: string;
+  endDate?: string;
+  eventTime: string;
+  venue: string;
+  onlineMeetingUrl?: string;
+  onlineAccessNotes?: string;
+  organizer: string;
+  registrationDeadline: string;
+  eligibility?: string;
+  eligibilityDetails?: string;
+  imageUrl: string;
+  maxCapacity: number;
+  requiresApproval?: boolean;
+  volunteerRecruitmentOpen?: boolean;
+  certificateEnabled?: boolean;
+  registeredCount: number;
+  attendedCount?: number;
+  isRegistered: boolean;
+  registrationStatus?: string | null;
+  ticketCode?: string | null;
+  attendanceStatus?: string | null;
+  isBookmarked: boolean;
+  averageRating?: number | null;
+  feedbackCount?: number;
+}
+
+export interface CampusClub {
+  id: number;
+  collegeId?: number | null;
+  collegeName?: string;
+  name: string;
+  category: string;
+  description: string;
+  activities: string[];
+  meetingSchedule: string;
+  presidentName: string;
+  imageUrl: string;
+  memberCount: number;
+  pendingCount?: number;
+  membershipStatus: string | null;
+  canManage?: boolean;
+  membersList?: {
+    id: number;
+    userId: number;
+    userName: string;
+    userEmail: string;
+    department?: string;
+    status: string;
+    role: string;
+    joinMessage?: string;
+  }[];
+}
+
+export interface CampusAnnouncement {
+  id: number;
+  collegeId?: number | null;
+  title: string;
+  category: string;
+  summary: string;
+  content: string;
+  authorName: string;
+  isPinned: boolean;
+  isGlobal?: boolean;
+  isBookmarked: boolean;
+  createdAt: string;
+}
+
+export interface VolunteerOpportunity {
+  id: number;
+  eventId?: number | null;
+  clubId?: number | null;
+  collegeId?: number | null;
+  eventTitle?: string;
+  eventDate?: string;
+  collegeName?: string;
+  title: string;
+  roleName: string;
+  description: string;
+  duties: string[];
+  slotsNeeded: number;
+  hoursEstimated: number;
+  deadline: string;
+  status: string;
+  approvedCount?: number;
+}
+
+export interface CertificateItem {
+  id: number;
+  certificateCode: string;
+  recipientUserId: number;
+  recipientName: string;
+  collegeId?: number | null;
+  collegeName: string;
+  eventId?: number | null;
+  eventTitle: string;
+  certificateType: 'participant' | 'volunteer' | 'winner' | 'coordinator';
+  roleOrAchievement: string;
+  issueDate: string;
+  issuerName: string;
+  status: 'valid' | 'revoked';
+  revocationReason?: string;
+  createdAt: string;
+}
+
+export interface AiProjectPlan {
+  projectTitle: string;
+  projectOverview: string;
+  problemStatement: string;
+  proposedSolution: string;
+  targetAudience: string;
+  mainFeatures: string[];
+  uniqueSellingPoints: string[];
+  recommendedTechStack: string[];
+  requiredSkills: string[];
+  developmentRoadmap: { phase: string; duration: string; deliverables: string[] }[];
+  moduleBreakdown: { moduleName: string; description: string }[];
+  suggestedDatabaseStructure: { tableName: string; purpose: string; keyColumns: string[] }[];
+  possibleChallenges: string[];
+  futureEnhancements: string[];
+}
+
+export interface SavedIdeaItem {
+  id: number;
+  promptInput: string;
+  category: string;
+  difficulty: string;
+  duration: string;
+  preferredTech: string;
+  planJson: AiProjectPlan;
+  convertedProjectId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectTask {
+  id: number;
+  projectId: number;
+  title: string;
+  description: string;
+  assigneeId: number | null;
+  assigneeName: string;
+  dueDate: string;
+  status: 'To Do' | 'In Progress' | 'Under Review' | 'Completed';
+  createdAt: string;
+}
+
+export interface ProjectMember {
+  id: number;
+  projectId: number;
+  userId: number;
+  role: string;
+  profile?: UserProfile;
+}
+
+export interface ProjectItem {
+  id: number;
+  ownerId: number;
+  title: string;
+  overview: string;
+  problemStatement: string;
+  proposedSolution: string;
+  targetAudience: string;
+  mainFeatures: string[];
+  uniqueSellingPoints: string[];
+  techStack: string[];
+  requiredSkills: string[];
+  roadmap: { phase: string; duration: string; deliverables: string[] }[];
+  moduleBreakdown: { moduleName: string; description: string }[];
+  databaseStructure: { tableName: string; purpose: string; keyColumns: string[] }[];
+  possibleChallenges: string[];
+  futureEnhancements: string[];
+  category: string;
+  difficulty: string;
+  duration: string;
+  status: 'Ideation' | 'In Progress' | 'Completed';
+  isAiGenerated: boolean;
+  isPublishedToShowcase: boolean;
+  coverImageUrl: string;
+  demoUrl: string;
+  githubUrl: string;
+  teamSizeTarget: number;
+  collaborationNotes: string;
+  createdAt: string;
+  updatedAt: string;
+  tasks?: ProjectTask[];
+  members?: ProjectMember[];
+  progress?: number;
+  taskCount?: number;
+  completedTaskCount?: number;
+  creator?: UserProfile;
+  owner?: UserProfile;
+  teamMemberNames?: string[];
+  likesCount?: number;
+  isLiked?: boolean;
+  isBookmarked?: boolean;
+  isMember?: boolean;
+}
+
+export interface StudyResource {
+  id: number;
+  uploaderId: number;
+  uploaderName: string;
+  title: string;
+  category: string;
+  subject: string;
+  semester: string;
+  description: string;
+  fileId: number | null;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  downloadCount: number;
+  isBookmarked: boolean;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: number;
+  userId: number;
+  type: string;
+  title: string;
+  message: string;
+  link: string;
+  isRead: boolean;
+  emailDispatched?: boolean;
+  createdAt: string;
+}
+
+export interface CollabRequest {
+  id: number;
+  senderId: number;
+  receiverId: number;
+  projectId: number | null;
+  requestType: 'invite' | 'join_request';
+  projectTitle: string;
+  message: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: string;
+  sender?: UserProfile;
+  receiver?: UserProfile;
+}

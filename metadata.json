@@ -1,0 +1,6 @@
+{
+  "name": "CampusForge",
+  "description": "Your Campus. Your Ideas. Your Innovation. An all-in-one digital campus, AI project ideation workspace, team collaboration hub, and student innovation showcase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
